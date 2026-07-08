@@ -12,10 +12,16 @@ const router = express.Router();
  * The browser imports this as a <script src="/config.js"> tag.
  */
 router.get('/', (req, res) => {
+  const host = req.get('host');
+  const requestOrigin = host ? `${req.protocol}://${host}` : '';
+  const socketUrl = process.env.FRONTEND_URL && !process.env.FRONTEND_URL.includes('localhost')
+    ? process.env.FRONTEND_URL
+    : (requestOrigin || process.env.FRONTEND_URL || '');
+
   const config = {
     SUPABASE_URL: process.env.SUPABASE_URL || '',
     SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY || '',
-    SOCKET_URL: process.env.FRONTEND_URL || '',
+    SOCKET_URL: socketUrl,
     API_BASE: '/api'
   };
 
