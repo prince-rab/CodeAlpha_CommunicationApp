@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="ConnectHub — Real-Time Communication and Collaboration Platform" />
+  <title>ConnectHub — Sign In</title>
+  <link rel="stylesheet" href="../css/auth.css?v=1.2" />
+  <script src="/vendor/supabase.js"></script>
+  <script src="/config.js"></script>
+</head>
+<body>
+
+<!-- Toast Container -->
+<div id="toast-container"></div>
+
+<!-- Page Loader -->
+<div class="page-loader" id="pageLoader">
+  <div class="logo-text">ConnectHub</div>
+  <div class="spinner spinner-lg"></div>
+</div>
+
+<div class="auth-page">
+  <div class="auth-container">
+    <div class="auth-card">
+
+      <!-- Logo -->
+      <div class="auth-logo">
+        <div class="auth-logo-icon"><span class="mi filled">hub</span></div>
+        <div class="auth-logo-name">ConnectHub</div>
+        <div class="auth-logo-tagline">Connect. Collaborate. Communicate.</div>
+      </div>
+
+      <h1 class="auth-title">Welcome back</h1>
+      <p class="auth-subtitle">Sign in to your account to continue</p>
+
+      <!-- Alert -->
+      <div class="alert alert-error" id="loginAlert" role="alert">
+        <span class="mi">error</span>
+        <span id="loginAlertMsg">Invalid credentials</span>
+      </div>
+
+      <!-- Form -->
+      <form class="auth-form" id="loginForm" novalidate>
+        <div class="form-group">
+          <label class="form-label" for="email">Email address</label>
+          <div class="input-group">
+            <span class="input-icon mi">mail</span>
+            <input
+              type="email"
+              id="email"
+              name="email"
+              class="form-control"
+              placeholder="you@example.com"
+              autocomplete="email"
+              required
+            />
+          </div>
+          <span class="form-error" id="emailError">Please enter a valid email</span>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="password">Password</label>
+          <div class="input-group">
+            <span class="input-icon mi">lock</span>
+            <input
+              type="password"
+              id="password"
+              name="password"
+              class="form-control"
+              placeholder="Your password"
+              autocomplete="current-password"
+              required
+            />
+            <button type="button" class="password-toggle" id="passwordToggle" aria-label="Toggle password visibility"><span class="mi">visibility</span></button>
+          </div>
+          <span class="form-error" id="passwordError">Password is required</span>
+        </div>
+
+        <div class="auth-options">
+          <label class="auth-checkbox">
+            <input type="checkbox" id="rememberMe" />
+            Remember me
+          </label>
+          <a href="forgot-password.html">Forgot password?</a>
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-lg w-full" id="loginBtn">
+          <span id="loginBtnText">Sign In</span>
+          <span class="spinner spinner-sm hidden" id="loginSpinner"></span>
+        </button>
+      </form>
+
+      <div class="divider" style="margin-top: 20px;">or</div>
+
+      <div class="auth-footer" style="margin-top: 16px;">
+        Don't have an account? <a href="signup.html">Create one free</a>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script type="module">
+  // Safety net: always hide loader within 5s regardless of errors
+  setTimeout(() => {
+    const l = document.getElementById('pageLoader');
+    if (l) { l.style.opacity = '0'; setTimeout(() => l.remove(), 400); }
+  }, 5000);
+
+  import { ConnectHubAuth } from '../js/auth.js';
+  import { showToast, hideLoader } from '../js/utils.js';
+
+  const auth = new ConnectHubAuth();
+
+  // Check if already logged in
+  auth.getSession().then(session => {
+    if (session) {
+      window.location.replace('dashboard.html');
+    } else {
+      hideLoader();
+    }
+  }).catch(() => hideLoader());
+
+  const form = document.getElementById('loginForm');
+  const loginBtn = document.getElementById('loginBtn');
+  const loginBtnText = document.getElementById('loginBtnText');
+  const loginSpinner = document.getElementById('loginSpinner');
+  const loginAlert = document.getElementById('loginAlert');
+  const loginAlertMsg = document.getElementById('loginAlertMsg');
+  const passwordToggle = document.getElementById('passwordToggle');
+  const passwordInput = document.getElementById('password');
+
+  // Password visibility toggle
+  passwordToggle.addEventListener('click', () => {
+    const isText = passwordInput.type === 'text';
+    passwordInput.type = isText ? 'password' : 'text';
+    passwordToggle.innerHTML = `<span class="mi">${isText ? 'visibility' : 'visibility_off'}</span>`;
+  });
+
+  // Form submit
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    loginAlert.classList.remove('visible');
+
+    const email = document.getElementById('email').value.trim();
+    const password = document.getElementById('password').value;
+
+    if (!email || !password) {
+      loginAlertMsg.textContent = 'Please fill in all fields.';
+      loginAlert.classList.add('visible');
+      return;
+    }
+
+    // Loading state
+    loginBtn.disabled = true;
+    loginBtnText.textContent = 'Signing in...';
+    loginSpinner.classList.remove('hidden');
+
+    try {
+      await auth.login(email, password);
+      showToast('success', 'Welcome back!', 'Redirecting to dashboard...');
+      setTimeout(() => window.location.replace('dashboard.html'), 800);
+    } catch (err) {
+      loginAlertMsg.textContent = err.message || 'Invalid email or password';
+      loginAlert.classList.add('visible');
+    } finally {
+      loginBtn.disabled = false;
+      loginBtnText.textContent = 'Sign In';
+      loginSpinner.classList.add('hidden');
+    }
+  });
+
+  // Handle URL params (e.g., after password reset)
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('reset') === 'success') {
+    const alert = document.getElementById('loginAlert');
+    alert.className = 'alert alert-success visible';
+    document.getElementById('loginAlertMsg').textContent = 'Password reset successful. Please sign in.';
+  }
+</script>
+
+</body>
+</html>

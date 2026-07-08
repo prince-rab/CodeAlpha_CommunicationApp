@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ConnectHub — Dashboard</title>
+  <link rel="stylesheet" href="../css/dashboard.css?v=1.3" />
+  <script src="/vendor/supabase.js"></script>
+  <script src="/config.js"></script>
+</head>
+<body>
+
+<div id="toast-container"></div>
+
+<!-- Page Loader -->
+<div class="page-loader" id="pageLoader">
+  <div class="logo-text">ConnectHub</div>
+  <div class="spinner spinner-lg"></div>
+</div>
+
+<!-- Sidebar Overlay -->
+<div class="sidebar-overlay" id="sidebarOverlay"></div>
+
+<!-- App Layout -->
+<div class="app-layout">
+
+  <!-- ── SIDEBAR ───────────────────────────────── -->
+  <aside class="sidebar" id="sidebar" role="navigation" aria-label="Main navigation">
+    <div class="sidebar-logo">
+      <div class="sidebar-logo-icon"><span class="mi filled">hub</span></div>
+      <span class="sidebar-logo-text">ConnectHub</span>
+    </div>
+
+    <nav class="sidebar-nav">
+      <div class="nav-section-label">Main</div>
+      <a href="#" class="nav-item active" data-page="home">
+        <span class="nav-icon mi">dashboard</span> Home
+      </a>
+      <a href="#" class="nav-item" data-page="meetings">
+        <span class="nav-icon mi">videocam</span> Meetings
+      </a>
+      <a href="#" class="nav-item" data-page="files">
+        <span class="nav-icon mi">folder_open</span> Files
+      </a>
+      <a href="#" class="nav-item" data-page="schedule">
+        <span class="nav-icon mi">calendar_month</span> Schedule
+      </a>
+
+      <div class="nav-section-label">Account</div>
+      <a href="#" class="nav-item" data-page="notifications">
+        <span class="nav-icon mi">notifications</span> Notifications
+        <span class="notif-badge hidden" id="navNotifBadge">0</span>
+      </a>
+      <a href="#" class="nav-item" data-page="profile">
+        <span class="nav-icon mi">person</span> Profile
+      </a>
+      <a href="#" class="nav-item" data-page="settings">
+        <span class="nav-icon mi">settings</span> Settings
+      </a>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="user-card" id="userCard">
+        <div class="avatar avatar-sm" id="sidebarAvatar">?</div>
+        <div class="user-info">
+          <div class="user-name" id="sidebarName">Loading...</div>
+          <div class="user-email" id="sidebarEmail"></div>
+        </div>
+        <button class="user-menu-btn" id="userMenuBtn">⋮</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ── MAIN ──────────────────────────────────── -->
+  <main class="main-content" id="mainContent">
+
+    <!-- Page Header -->
+    <header class="page-header">
+      <div style="display:flex; align-items:center; gap:12px">
+        <button class="menu-toggle" id="menuToggle" aria-label="Toggle menu"><span class="mi">menu</span></button>
+        <div>
+          <h1 class="page-title" id="pageTitle">Dashboard</h1>
+          <p class="page-subtitle" id="pageSubtitle">Welcome back</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button class="theme-toggle" id="themeToggle" data-tooltip="Toggle theme"><span class="mi">dark_mode</span></button>
+        <button class="btn btn-primary" id="newMeetingBtn"><span class="mi">add</span> New Meeting</button>
+      </div>
+    </header>
+
+    <!-- ── HOME PAGE ── -->
+    <section class="page-body" id="homePage">
+
+      <!-- Stats -->
+      <div class="stats-grid" id="statsGrid">
+        <div class="stat-card">
+          <div class="stat-icon purple"><span class="mi">videocam</span></div>
+          <div>
+            <div class="stat-value" id="statMeetings">0</div>
+            <div class="stat-label">Meetings Hosted</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon green"><span class="mi">groups</span></div>
+          <div>
+            <div class="stat-value" id="statParticipants">0</div>
+            <div class="stat-label">Total Participants</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon blue"><span class="mi">chat_bubble</span></div>
+          <div>
+            <div class="stat-value" id="statMessages">0</div>
+            <div class="stat-label">Messages Sent</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon orange"><span class="mi">folder_open</span></div>
+          <div>
+            <div class="stat-value" id="statFiles">0</div>
+            <div class="stat-label">Files Shared</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Actions -->
+      <div class="section-header">
+        <h2 class="section-title">Quick Actions</h2>
+      </div>
+      <div class="quick-actions" style="margin-bottom:var(--spacing-xl)">
+        <div class="action-card primary" id="createMeetingCard">
+          <div class="action-icon gradient"><span class="mi">videocam</span></div>
+          <div class="action-title">New Meeting</div>
+          <div class="action-desc">Start an instant video call</div>
+        </div>
+        <div class="action-card" id="joinMeetingCard">
+          <div class="action-icon blue"><span class="mi">link</span></div>
+          <div class="action-title">Join Meeting</div>
+          <div class="action-desc">Enter a room code</div>
+        </div>
+        <div class="action-card" id="scheduleMeetingCard">
+          <div class="action-icon orange"><span class="mi">calendar_month</span></div>
+          <div class="action-title">Schedule</div>
+          <div class="action-desc">Plan a future meeting</div>
+        </div>
+        <div class="action-card" id="uploadFileCard">
+          <div class="action-icon green"><span class="mi">upload_file</span></div>
+          <div class="action-title">Share File</div>
+          <div class="action-desc">Upload to your workspace</div>
+        </div>
+      </div>
+
+      <!-- Join by code -->
+      <div class="section-header">
+        <h2 class="section-title">Join a Meeting</h2>
+      </div>
+      <div class="join-form" style="margin-bottom:var(--spacing-xl)">
+        <input
+          type="text"
+          id="joinCodeInput"
+          class="form-control"
+          placeholder="Enter room code (e.g. ABC-1234-DEF)"
+          maxlength="12"
+          style="max-width:340px; letter-spacing:0.1em; text-transform:uppercase;"
+        />
+        <button class="btn btn-primary" id="joinBtn">Join <span class="mi">arrow_forward</span></button>
+      </div>
+
+      <!-- Recent Meetings -->
+      <div class="section-header">
+        <h2 class="section-title">Recent Meetings</h2>
+        <button class="btn btn-ghost btn-sm" id="viewAllMeetings">View all</button>
+      </div>
+      <div id="recentMeetings">
+        <div class="meeting-list" id="meetingList">
+          <div class="empty-state">
+            <div class="empty-state-icon"><span class="mi">video_call</span></div>
+            <div class="empty-state-title">No meetings yet</div>
+            <div class="empty-state-desc">Create your first meeting to get started</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── MEETINGS PAGE ── -->
+    <section class="page-body hidden" id="meetingsPage">
+      <div class="section-header">
+        <h2 class="section-title">All Meetings</h2>
+        <button class="btn btn-primary" id="createMeetingBtn2"><span class="mi">add</span> Create Meeting</button>
+      </div>
+      <div id="allMeetingsList">
+        <div class="skeleton" style="height:72px; margin-bottom:8px; border-radius:12px"></div>
+        <div class="skeleton" style="height:72px; margin-bottom:8px; border-radius:12px"></div>
+      </div>
+    </section>
+
+    <!-- ── FILES PAGE ── -->
+    <section class="page-body hidden" id="filesPage">
+      <div class="section-header">
+        <h2 class="section-title">Shared Files</h2>
+        <label class="btn btn-primary" for="fileUploadInput"><span class="mi">upload_file</span> Upload File</label>
+        <input type="file" id="fileUploadInput" class="hidden" multiple />
+      </div>
+      <div id="filesList" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px">
+        <div class="skeleton" style="height:120px; border-radius:12px"></div>
+        <div class="skeleton" style="height:120px; border-radius:12px"></div>
+        <div class="skeleton" style="height:120px; border-radius:12px"></div>
+      </div>
+    </section>
+
+    <!-- ── SCHEDULE PAGE ── -->
+    <section class="page-body hidden" id="schedulePage">
+      <div class="section-header">
+        <h2 class="section-title">Scheduled Meetings</h2>
+        <button class="btn btn-primary" id="scheduleBtn"><span class="mi">add</span> Schedule Meeting</button>
+      </div>
+      <div id="scheduleList" class="meeting-list">
+        <div class="skeleton" style="height:72px; margin-bottom:8px; border-radius:12px"></div>
+        <div class="skeleton" style="height:72px; margin-bottom:8px; border-radius:12px"></div>
+      </div>
+    </section>
+
+    <!-- ── NOTIFICATIONS PAGE ── -->
+    <section class="page-body hidden" id="notificationsPage">
+      <div class="section-header">
+        <h2 class="section-title">Notifications</h2>
+        <button class="btn btn-ghost btn-sm" id="markAllReadBtn">Mark all read</button>
+      </div>
+      <div class="notif-list" id="notifList">
+        <div class="empty-state">
+          <div class="empty-state-icon"><span class="mi">notifications</span></div>
+          <div class="empty-state-title">No notifications</div>
+          <div class="empty-state-desc">You're all caught up!</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── PROFILE PAGE ── -->
+    <section class="page-body hidden" id="profilePage">
+      <div style="max-width:520px">
+        <div style="display:flex; align-items:center; gap:var(--spacing-lg); margin-bottom:var(--spacing-xl)">
+          <div class="avatar avatar-xl" id="profileAvatar">?</div>
+          <div>
+            <h2 style="font-size:1.3rem; font-weight:700" id="profileDisplayName">Loading...</h2>
+            <p style="color:var(--text-muted); font-size:0.875rem" id="profileUsername">@username</p>
+            <label class="btn btn-secondary btn-sm" style="margin-top:8px; cursor:pointer" for="avatarInput"><span class="mi">photo_camera</span> Change Photo</label>
+            <input type="file" id="avatarInput" class="hidden" accept="image/*" />
+          </div>
+        </div>
+
+        <form id="profileForm" style="display:flex; flex-direction:column; gap:var(--spacing-md)">
+          <div class="form-group">
+            <label class="form-label">Full Name</label>
+            <input type="text" id="profileFullName" class="form-control" placeholder="Your full name" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Username</label>
+            <input type="text" id="profileUsernameInput" class="form-control" placeholder="username" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Bio</label>
+            <textarea id="profileBio" class="form-control" rows="3" placeholder="Tell people about yourself..." style="resize:vertical"></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" id="saveProfileBtn">
+            <span id="saveProfileText">Save Changes</span>
+            <span class="spinner spinner-sm hidden" id="saveSpinner"></span>
+          </button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ── SETTINGS PAGE ── -->
+    <section class="page-body hidden" id="settingsPage">
+      <div style="max-width:520px; display:flex; flex-direction:column; gap:var(--spacing-lg)">
+        <div class="glass-card" style="padding:var(--spacing-lg)">
+          <h3 style="font-weight:600; margin-bottom:var(--spacing-md)">Appearance</h3>
+          <div style="display:flex; align-items:center; justify-content:space-between">
+            <span style="font-size:0.9rem">Dark Mode</span>
+            <label class="toggle-switch" for="darkModeToggle">
+              <input type="checkbox" id="darkModeToggle" checked />
+              <span class="toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+        <div class="glass-card" style="padding:var(--spacing-lg)">
+          <h3 style="font-weight:600; margin-bottom:var(--spacing-md)">Account</h3>
+          <button class="btn btn-danger w-full" id="logoutBtn"><span class="mi">logout</span> Sign Out</button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- ── MODALS ───────────────────────────────────────────── -->
+
+<!-- Create Meeting Modal -->
+<div class="modal-overlay hidden" id="createMeetingModal" role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title"><span class="mi" style="vertical-align:-0.18em">video_call</span> New Meeting</h2>
+      <button class="modal-close" data-close-modal="createMeetingModal"><span class="mi">close</span></button>
+    </div>
+    <form id="createMeetingForm" style="display:flex; flex-direction:column; gap:var(--spacing-md)">
+      <div class="form-group">
+        <label class="form-label">Meeting Title</label>
+        <input type="text" id="meetingTitle" class="form-control" placeholder="e.g. Team Standup" value="Quick Meeting" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Description (optional)</label>
+        <textarea id="meetingDesc" class="form-control" rows="2" placeholder="What's this meeting about?"></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password (optional)</label>
+        <input type="text" id="meetingPassword" class="form-control" placeholder="Leave blank for no password" />
+      </div>
+      <div style="display:flex; gap:12px; flex-wrap:wrap">
+        <label style="display:flex; align-items:center; gap:6px; font-size:0.85rem; cursor:pointer">
+          <input type="checkbox" id="chatEnabled" checked /> Chat
+        </label>
+        <label style="display:flex; align-items:center; gap:6px; font-size:0.85rem; cursor:pointer">
+          <input type="checkbox" id="whiteboardEnabled" checked /> Whiteboard
+        </label>
+        <label style="display:flex; align-items:center; gap:6px; font-size:0.85rem; cursor:pointer">
+          <input type="checkbox" id="screenShareEnabled" checked /> Screen Share
+        </label>
+      </div>
+      <button type="submit" class="btn btn-primary btn-lg w-full" id="createMeetingSubmitBtn">
+        <span id="createMeetingBtnText">Start Meeting</span>
+        <span class="spinner spinner-sm hidden" id="createMeetingSpinner"></span>
+      </button>
+    </form>
+  </div>
+</div>
+
+<!-- Schedule Meeting Modal -->
+<div class="modal-overlay hidden" id="scheduleModal" role="dialog" aria-modal="true">
+  <div class="modal">
+    <div class="modal-header">
+      <h2 class="modal-title"><span class="mi" style="vertical-align:-0.18em">calendar_month</span> Schedule Meeting</h2>
+      <button class="modal-close" data-close-modal="scheduleModal"><span class="mi">close</span></button>
+    </div>
+    <form id="scheduleForm" style="display:flex; flex-direction:column; gap:var(--spacing-md)">
+      <div class="form-group">
+        <label class="form-label">Meeting Title</label>
+        <input type="text" id="scheduleTitle" class="form-control" placeholder="e.g. Weekly Sync" value="Scheduled Sync" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Description (optional)</label>
+        <textarea id="scheduleDesc" class="form-control" rows="2" placeholder="What's this meeting about?"></textarea>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Start Date & Time</label>
+        <input type="datetime-local" id="scheduleDateTime" class="form-control" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Duration</label>
+        <select id="scheduleDuration" class="form-control">
+          <option value="15">15 minutes</option>
+          <option value="30">30 minutes</option>
+          <option value="45">45 minutes</option>
+          <option value="60" selected>1 hour</option>
+          <option value="90">1.5 hours</option>
+          <option value="120">2 hours</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Password (optional)</label>
+        <input type="password" id="schedulePassword" class="form-control" placeholder="Leave blank for no password" autocomplete="new-password" />
+      </div>
+      <button type="submit" class="btn btn-primary btn-lg w-full" id="scheduleSubmitBtn">
+        <span id="scheduleBtnText">Schedule Meeting</span>
+      </button>
+    </form>
+  </div>
+</div>
+
+<style>
+.toggle-switch { position: relative; display: inline-block; width: 44px; height: 24px; }
+.toggle-switch input { opacity: 0; width: 0; height: 0; }
+.toggle-slider { position: absolute; cursor: pointer; inset: 0; background: var(--border-color); border-radius: 24px; transition: .3s; }
+.toggle-slider::before { content: ''; position: absolute; height: 18px; width: 18px; left: 3px; bottom: 3px; background: white; border-radius: 50%; transition: .3s; }
+.toggle-switch input:checked + .toggle-slider { background: var(--brand-primary); }
+.toggle-switch input:checked + .toggle-slider::before { transform: translateX(20px); }
+</style>
+
+<script type="module">
+  import { ConnectHubAuth } from '../js/auth.js';
+  import { DashboardApp } from '../js/dashboard.js';
+  import { showToast, hideLoader } from '../js/utils.js';
+
+  const auth = new ConnectHubAuth();
+  auth.getSession().then(session => {
+    if (!session) {
+      window.location.replace('login.html');
+    } else {
+      const app = new DashboardApp(auth, session);
+      app.init();
+    }
+  });
+</script>
+
+</body>
+</html>

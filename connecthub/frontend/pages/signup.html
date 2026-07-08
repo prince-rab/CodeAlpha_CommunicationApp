@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ConnectHub — Create Account</title>
+  <link rel="stylesheet" href="../css/auth.css?v=1.2" />
+  <script src="/vendor/supabase.js"></script>
+  <script src="/config.js"></script>
+</head>
+
+<body>
+  <div id="toast-container"></div>
+
+  <div class="page-loader" id="pageLoader">
+    <div class="logo-text">ConnectHub</div>
+    <div class="spinner spinner-lg"></div>
+  </div>
+
+  <div class="auth-page">
+    <div class="auth-container" style="max-width:460px">
+      <div class="auth-card">
+
+        <div class="auth-logo">
+          <div class="auth-logo-icon"><span class="mi filled">hub</span></div>
+          <div class="auth-logo-name">ConnectHub</div>
+        </div>
+
+        <h1 class="auth-title">Create your account</h1>
+        <p class="auth-subtitle">Join thousands of teams already collaborating</p>
+
+        <!-- Features -->
+        <div class="feature-list">
+          <div class="feature-item"><span class="feature-check mi">check_circle</span> HD Video Conferencing</div>
+          <div class="feature-item"><span class="feature-check mi">check_circle</span> Real-Time Whiteboard</div>
+          <div class="feature-item"><span class="feature-check mi">check_circle</span> Secure File Sharing</div>
+          <div class="feature-item"><span class="feature-check mi">check_circle</span> End-to-End Encryption</div>
+        </div>
+
+        <div class="alert alert-error" id="signupAlert" role="alert">
+          <span class="mi">error</span>
+          <span id="signupAlertMsg"></span>
+        </div>
+        <div class="alert alert-success" id="signupSuccess" role="alert">
+          <span class="mi">check_circle</span>
+          <span>Account created! Please check your email to verify, then <a href="login.html">sign in</a>.</span>
+        </div>
+
+        <form class="auth-form" id="signupForm" novalidate>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px">
+            <div class="form-group">
+              <label class="form-label" for="fullName">Full Name</label>
+              <input type="text" id="fullName" name="full_name" class="form-control" placeholder="Jane Doe"
+                autocomplete="name" required />
+              <span class="form-error" id="fullNameError">Name is required</span>
+            </div>
+            <div class="form-group">
+              <label class="form-label" for="username">Username</label>
+              <input type="text" id="username" name="username" class="form-control" placeholder="janedoe"
+                autocomplete="username" required />
+              <span class="form-error" id="usernameError">3-30 alphanumeric chars</span>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="signupEmail">Email address</label>
+            <div class="input-group">
+              <span class="input-icon mi">mail</span>
+              <input type="email" id="signupEmail" name="email" class="form-control" placeholder="you@example.com"
+                autocomplete="email" required />
+            </div>
+            <span class="form-error" id="emailError">Please enter a valid email</span>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="signupPassword">Password</label>
+            <div class="input-group">
+              <span class="input-icon mi">lock</span>
+              <input type="password" id="signupPassword" name="password" class="form-control"
+                placeholder="Min. 8 characters" autocomplete="new-password" required />
+              <button type="button" class="password-toggle" id="pwToggle" aria-label="Toggle password visibility"><span
+                  class="mi">visibility</span></button>
+            </div>
+            <div class="password-strength" id="strengthBar">
+              <div class="strength-segment"></div>
+              <div class="strength-segment"></div>
+              <div class="strength-segment"></div>
+              <div class="strength-segment"></div>
+            </div>
+            <div class="strength-label" id="strengthLabel"></div>
+            <span class="form-error" id="passwordError">Password must be at least 8 characters</span>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="confirmPassword">Confirm Password</label>
+            <div class="input-group">
+              <span class="input-icon mi">lock</span>
+              <input type="password" id="confirmPassword" name="confirm_password" class="form-control"
+                placeholder="Repeat your password" autocomplete="new-password" required />
+            </div>
+            <span class="form-error" id="confirmError">Passwords do not match</span>
+          </div>
+
+          <label class="auth-checkbox" style="font-size:0.82rem; color:var(--text-secondary)">
+            <input type="checkbox" id="termsCheckbox" required />
+            I agree to the <a href="#" style="color:var(--brand-primary-light)">Terms of Service</a> and <a href="#"
+              style="color:var(--brand-primary-light)">Privacy Policy</a>
+          </label>
+
+          <button type="submit" class="btn btn-primary btn-lg w-full" id="signupBtn">
+            <span id="signupBtnText">Create Account</span>
+            <span class="spinner spinner-sm hidden" id="signupSpinner"></span>
+          </button>
+        </form>
+
+        <div class="auth-footer" style="margin-top:16px">
+          Already have an account? <a href="login.html">Sign in</a>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module">
+    // Safety net: always hide loader within 5s
+    setTimeout(() => {
+      const l = document.getElementById('pageLoader');
+      if (l) { l.style.opacity = '0'; setTimeout(() => l.remove(), 400); }
+    }, 5000);
+
+    import { ConnectHubAuth } from '../js/auth.js';
+    import { showToast, hideLoader } from '../js/utils.js';
+
+    const auth = new ConnectHubAuth();
+
+    auth.getSession().then(session => {
+      if (session) window.location.replace('dashboard.html');
+      else hideLoader();
+    }).catch(() => hideLoader());
+
+    // Password toggle
+    document.getElementById('pwToggle').addEventListener('click', () => {
+      const pw = document.getElementById('signupPassword');
+      const isText = pw.type === 'text';
+      pw.type = isText ? 'password' : 'text';
+      document.getElementById('pwToggle').innerHTML = `<span class="mi">${isText ? 'visibility' : 'visibility_off'}</span>`;
+    });
+
+    // Password strength
+    document.getElementById('signupPassword').addEventListener('input', (e) => {
+      const val = e.target.value;
+      const bar = document.getElementById('strengthBar');
+      const label = document.getElementById('strengthLabel');
+      bar.className = 'password-strength';
+
+      if (!val) { label.textContent = ''; return; }
+      let score = 0;
+      if (val.length >= 8) score++;
+      if (/[A-Z]/.test(val)) score++;
+      if (/[0-9]/.test(val)) score++;
+      if (/[^A-Za-z0-9]/.test(val)) score++;
+
+      const levels = ['', 'strength-weak', 'strength-fair', 'strength-good', 'strength-strong'];
+      const names = ['', 'Weak', 'Fair', 'Good', 'Strong'];
+      const colors = ['', '#EF4444', '#F59E0B', '#3B82F6', '#10B981'];
+      bar.classList.add(levels[score]);
+      label.textContent = score ? `Password strength: ${names[score]}` : '';
+      label.style.color = colors[score];
+    });
+
+    // Form submit
+    document.getElementById('signupForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      const alert = document.getElementById('signupAlert');
+      const alertMsg = document.getElementById('signupAlertMsg');
+      alert.classList.remove('visible');
+
+      const fullName = document.getElementById('fullName').value.trim();
+      const username = document.getElementById('username').value.trim();
+      const email = document.getElementById('signupEmail').value.trim();
+      const password = document.getElementById('signupPassword').value;
+      const confirm = document.getElementById('confirmPassword').value;
+      const terms = document.getElementById('termsCheckbox').checked;
+
+      // Validate
+      if (!fullName || !username || !email || !password) {
+        alertMsg.textContent = 'Please fill in all required fields.';
+        alert.classList.add('visible');
+        return;
+      }
+      if (!/^[a-zA-Z0-9_]{3,30}$/.test(username)) {
+        alertMsg.textContent = 'Username must be 3-30 alphanumeric characters or underscores.';
+        alert.classList.add('visible');
+        return;
+      }
+      if (password.length < 8) {
+        alertMsg.textContent = 'Password must be at least 8 characters.';
+        alert.classList.add('visible');
+        return;
+      }
+      if (password !== confirm) {
+        alertMsg.textContent = 'Passwords do not match.';
+        alert.classList.add('visible');
+        return;
+      }
+      if (!terms) {
+        alertMsg.textContent = 'Please accept the terms of service.';
+        alert.classList.add('visible');
+        return;
+      }
+
+      const btn = document.getElementById('signupBtn');
+      btn.disabled = true;
+      document.getElementById('signupBtnText').textContent = 'Creating account...';
+      document.getElementById('signupSpinner').classList.remove('hidden');
+
+      try {
+        // Create account
+        await auth.signup(email, password, username, fullName);
+
+        // Automatically login
+        await auth.login(email, password);
+
+        showToast(
+          'success',
+          'Account Created!',
+          'Redirecting to Dashboard...'
+        );
+
+        setTimeout(() => {
+          window.location.replace('dashboard.html');
+        }, 1000);
+
+      } catch (err) {
+        alertMsg.textContent =
+          err.message || 'Failed to create account. Please try again.';
+        alert.classList.add('visible');
+      } finally {
+        btn.disabled = false;
+        document.getElementById('signupBtnText').textContent = 'Create Account';
+        document.getElementById('signupSpinner').classList.add('hidden');
+      }
+    });
+  </script>
+</body>
+
+</html>
