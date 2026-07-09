@@ -28,6 +28,7 @@ export class MeetingApp {
     this.whiteboard = null;
 
     // State
+    this.isHost = false;
     this.isMuted = false;
     this.isVideoOff = false;
     this.isScreenSharing = false;
@@ -106,9 +107,16 @@ export class MeetingApp {
 
       const stream = await this.webrtc.getLocalStream();
 
+      // Check track presence to set default mute/video state
+      const hasAudio = stream.getAudioTracks().length > 0;
+      const hasVideo = stream.getVideoTracks().length > 0;
+
+      this.isMuted = !hasAudio;
+      this.isVideoOff = !hasVideo;
+
       // Set lobby preview
       const lobbyVideo = document.getElementById('lobbyVideo');
-      if (lobbyVideo && stream.getVideoTracks().length) {
+      if (lobbyVideo && hasVideo) {
         lobbyVideo.srcObject = stream;
         lobbyVideo.style.display = 'block';
         document.getElementById('lobbyAvatarPlaceholder').style.display = 'none';
@@ -117,9 +125,23 @@ export class MeetingApp {
         this._setAvatarContent(document.getElementById('lobbyAvatar'));
       }
 
+      // Update lobby control buttons
+      const micBtn = document.getElementById('lobbyMicBtn');
+      if (micBtn) {
+        micBtn.classList.toggle('muted', this.isMuted);
+        micBtn.innerHTML = `${materialIcon(this.isMuted ? 'mic_off' : 'mic')}<span class="control-label">${this.isMuted ? 'Unmute' : 'Mute'}</span>`;
+      }
+      const camBtn = document.getElementById('lobbyCamBtn');
+      if (camBtn) {
+        camBtn.classList.toggle('video-off', this.isVideoOff);
+        camBtn.innerHTML = `${materialIcon(this.isVideoOff ? 'videocam_off' : 'videocam')}<span class="control-label">${this.isVideoOff ? 'Start' : 'Stop'}</span>`;
+      }
+
       await this._populateDeviceSelects();
     } catch (err) {
       console.warn('[Meeting] Media access limited:', err.message);
+      this.isMuted = true;
+      this.isVideoOff = true;
       document.getElementById('lobbyAvatarPlaceholder').style.display = 'flex';
       this._setAvatarContent(document.getElementById('lobbyAvatar'));
     }
@@ -152,24 +174,34 @@ export class MeetingApp {
     document.getElementById('lobbyRoomCode').textContent = `Room Code: ${this.roomCode}`;
 
     // Lobby controls
-    document.getElementById('lobbyMicBtn')?.addEventListener('click', () => {
+    document.getElementById('lobbyMicBtn')?.addEventListener('click', async () => {
       this.isMuted = !this.isMuted;
-      this.webrtc?.toggleAudio(this.isMuted);
-      const btn = document.getElementById('lobbyMicBtn');
-      btn.classList.toggle('muted', this.isMuted);
-      btn.innerHTML = `${materialIcon(this.isMuted ? 'mic_off' : 'mic')}<span class="control-label">${this.isMuted ? 'Unmute' : 'Mute'}</span>`;
+      try {
+        await this.webrtc?.toggleAudio(this.isMuted);
+        const btn = document.getElementById('lobbyMicBtn');
+        btn.classList.toggle('muted', this.isMuted);
+        btn.innerHTML = `${materialIcon(this.isMuted ? 'mic_off' : 'mic')}<span class="control-label">${this.isMuted ? 'Unmute' : 'Mute'}</span>`;
+      } catch (err) {
+        this.isMuted = true;
+        showToast('error', 'Microphone Access Denied', err.message);
+      }
     });
 
-    document.getElementById('lobbyCamBtn')?.addEventListener('click', () => {
+    document.getElementById('lobbyCamBtn')?.addEventListener('click', async () => {
       this.isVideoOff = !this.isVideoOff;
-      this.webrtc?.toggleVideo(this.isVideoOff);
-      const btn = document.getElementById('lobbyCamBtn');
-      btn.classList.toggle('video-off', this.isVideoOff);
-      btn.innerHTML = `${materialIcon(this.isVideoOff ? 'videocam_off' : 'videocam')}<span class="control-label">${this.isVideoOff ? 'Start' : 'Stop'}</span>`;
-      const lobbyVideo = document.getElementById('lobbyVideo');
-      const placeholder = document.getElementById('lobbyAvatarPlaceholder');
-      if (lobbyVideo) lobbyVideo.style.display = this.isVideoOff ? 'none' : 'block';
-      if (placeholder) placeholder.style.display = this.isVideoOff ? 'flex' : 'none';
+      try {
+        await this.webrtc?.toggleVideo(this.isVideoOff);
+        const btn = document.getElementById('lobbyCamBtn');
+        btn.classList.toggle('video-off', this.isVideoOff);
+        btn.innerHTML = `${materialIcon(this.isVideoOff ? 'videocam_off' : 'videocam')}<span class="control-label">${this.isVideoOff ? 'Start' : 'Stop'}</span>`;
+        const lobbyVideo = document.getElementById('lobbyVideo');
+        const placeholder = document.getElementById('lobbyAvatarPlaceholder');
+        if (lobbyVideo) lobbyVideo.style.display = this.isVideoOff ? 'none' : 'block';
+        if (placeholder) placeholder.style.display = this.isVideoOff ? 'flex' : 'none';
+      } catch (err) {
+        this.isVideoOff = true;
+        showToast('error', 'Camera Access Denied', err.message);
+      }
     });
 
     // Join button
@@ -184,16 +216,11 @@ export class MeetingApp {
     const spinner = document.getElementById('joinSpinner');
 
     btn.disabled = true;
-    btnText.textContent = 'Joining...';
+    btnText.textContent = 'Requesting Entry...';
     spinner.classList.remove('hidden');
 
     try {
-      // Hide lobby, show meeting UI
-      document.getElementById('lobbyScreen').classList.add('hidden');
-      document.getElementById('meetingLayout').classList.remove('hidden');
-
-      this._setupMeetingUI();
-      this._startTimer();
+      this.isHost = this.roomData.host_id === this.user.id;
 
       // Connect Socket.io
       this.socket.connect();
@@ -208,29 +235,11 @@ export class MeetingApp {
         setTimeout(() => reject(new Error('Socket connection timeout')), 10000);
       });
 
-      // Add local video tile
-      this._addLocalVideoTile();
-
-      // Join the room
+      // Join the room. The server will respond with 'admission-approved' or 'waiting-in-lobby'
       this.socket.joinRoom(this.roomId, this.roomCode);
-
-      // Setup WebRTC callbacks
-      this._setupWebRTCCallbacks();
-
-      // Setup whiteboard
-      this._setupWhiteboard();
-
-      // Load chat history
-      this._loadChatHistory();
-
-      // Setup controls
-      this._setupMeetingControls();
 
     } catch (err) {
       showToast('error', 'Failed to join meeting', err.message);
-      document.getElementById('lobbyScreen').classList.remove('hidden');
-      document.getElementById('meetingLayout').classList.add('hidden');
-    } finally {
       btn.disabled = false;
       btnText.textContent = 'Join Meeting';
       spinner.classList.add('hidden');
@@ -254,6 +263,20 @@ export class MeetingApp {
 
     // Add self to participants panel
     this._addParticipantToPanel(null, this.user.id, this.profile, true);
+
+    // Show host end call button if host
+    if (this.isHost) {
+      document.getElementById('endMeetingBtn')?.classList.remove('hidden');
+    }
+
+    // Initialize ResizeObserver to recalculate grid layout when container resizes
+    const container = document.getElementById('videoGridContainer');
+    if (container) {
+      this._resizeObserver = new ResizeObserver(() => {
+        this._recalculateVideoGrid();
+      });
+      this._resizeObserver.observe(container);
+    }
   }
 
   _startTimer() {
@@ -299,10 +322,16 @@ export class MeetingApp {
     grid.appendChild(tile);
 
     const video = tile.querySelector('video');
+    const isSharing = this.presentationMode === 'screenshare' && this.presentationPresenter === socketId;
     if (video && stream) {
       video.srcObject = stream;
-      video.style.display = 'block';
-      tile.querySelector('.video-avatar').classList.add('hidden');
+      if (isSharing) {
+        video.style.display = 'none';
+        tile.querySelector('.video-avatar').classList.remove('hidden');
+      } else {
+        video.style.display = 'block';
+        tile.querySelector('.video-avatar').classList.add('hidden');
+      }
     }
 
     this._updateGridLayout();
@@ -312,6 +341,8 @@ export class MeetingApp {
     const name = profile?.full_name || profile?.username || 'User';
     const initials = getInitials(name);
     const color = getAvatarColor(name);
+    const isParticipantHost = isLocal ? this.isHost : (this.participants.get(id)?.isHost || false);
+    const hostLabel = isParticipantHost ? ' (Host)' : '';
 
     const tile = document.createElement('div');
     tile.className = `video-tile ${isLocal ? 'local-tile' : ''}`;
@@ -322,12 +353,12 @@ export class MeetingApp {
     tile.innerHTML = `
       <div class="video-avatar">
         <div class="avatar avatar-lg" style="background:${color}">${initials}</div>
-        <div class="video-avatar-name">${escapeHtml(name)}</div>
+        <div class="video-avatar-name">${escapeHtml(name)}${hostLabel}</div>
       </div>
       <video autoplay ${isLocal ? 'muted' : ''} playsinline class="${isLocal ? '' : 'remote'}"></video>
       <div class="tile-overlay"></div>
       <div class="tile-info">
-        <span class="tile-name">${escapeHtml(name)}${isLocal ? ' (You)' : ''}</span>
+        <span class="tile-name">${escapeHtml(name)}${hostLabel}${isLocal ? ' (You)' : ''}</span>
         <span class="tile-badges">
           <span class="tile-badge ${this.isMuted && isLocal ? 'muted' : ''}" id="badge-mic-${id}">${materialIcon(this.isMuted && isLocal ? 'mic_off' : 'mic')}</span>
         </span>
@@ -347,6 +378,77 @@ export class MeetingApp {
     if (!grid) return;
     const count = grid.querySelectorAll('.video-tile').length;
     grid.dataset.count = count <= 9 ? count : 'large';
+    
+    this._recalculateVideoGrid();
+  }
+
+  _recalculateVideoGrid() {
+    const container = document.getElementById('videoGridContainer');
+    const grid = document.getElementById('videoGrid');
+    if (!container || !grid) return;
+
+    const tiles = Array.from(grid.querySelectorAll('.video-tile'));
+    const count = tiles.length;
+    if (count === 0) return;
+
+    // Check if presentation mode is active
+    const stage = document.getElementById('meetingStage') || document.querySelector('.meeting-stage');
+    if (stage && stage.classList.contains('presentation-active')) {
+      // In presentation mode, let CSS handle sidebar/bottom-strip thumbnails
+      tiles.forEach(tile => {
+        tile.style.width = '';
+        tile.style.height = '';
+      });
+      grid.style.removeProperty('--cols');
+      grid.style.removeProperty('--rows');
+      return;
+    }
+
+    const containerWidth = container.clientWidth;
+    const containerHeight = container.clientHeight;
+    if (containerWidth <= 0 || containerHeight <= 0) return;
+
+    const gap = 12;
+    const aspect = 16 / 9;
+
+    let bestCols = 1;
+    let bestRows = 1;
+    let bestWidth = 0;
+    let bestHeight = 0;
+    let maxArea = 0;
+
+    for (let cols = 1; cols <= count; cols++) {
+      const rows = Math.ceil(count / cols);
+      
+      const cellWidth = (containerWidth - (cols - 1) * gap) / cols;
+      const cellHeight = (containerHeight - (rows - 1) * gap) / rows;
+      
+      if (cellWidth <= 0 || cellHeight <= 0) continue;
+
+      let w = cellWidth;
+      let h = cellWidth / aspect;
+      if (h > cellHeight) {
+        h = cellHeight;
+        w = cellHeight * aspect;
+      }
+
+      const area = w * h;
+      if (area > maxArea) {
+        maxArea = area;
+        bestCols = cols;
+        bestRows = rows;
+        bestWidth = w;
+        bestHeight = h;
+      }
+    }
+
+    grid.style.setProperty('--cols', bestCols);
+    grid.style.setProperty('--rows', bestRows);
+    
+    tiles.forEach(tile => {
+      tile.style.width = `${Math.floor(bestWidth)}px`;
+      tile.style.height = `${Math.floor(bestHeight)}px`;
+    });
   }
 
   _setPresentationMode(type, presenter = null) {
@@ -382,12 +484,20 @@ export class MeetingApp {
           stream = this.webrtc.screenStream || this.webrtc.localStream;
           pName = 'You';
         } else if (presenter) {
-          const tileVideo = document.querySelector(`#tile-${presenter} video`);
+          const tile = document.getElementById(`tile-${presenter}`);
+          const tileVideo = tile?.querySelector('video');
           if (tileVideo && tileVideo.srcObject) {
             stream = tileVideo.srcObject;
           }
           const p = this.participants.get(presenter);
           if (p) pName = p.profile?.full_name || p.profile?.username || 'Participant';
+
+          // Hide video in remote presenter's small tile and show avatar
+          if (tile) {
+            if (tileVideo) tileVideo.style.display = 'none';
+            const avatar = tile.querySelector('.video-avatar');
+            if (avatar) avatar.classList.remove('hidden');
+          }
         }
         
         presVideo.srcObject = stream;
@@ -399,6 +509,7 @@ export class MeetingApp {
   }
 
   _clearPresentationMode() {
+    const prevPresenter = this.presentationPresenter;
     this.presentationMode = null;
     this.presentationPresenter = null;
 
@@ -416,6 +527,19 @@ export class MeetingApp {
     const presVideo = document.getElementById('presenterVideo');
     if (presVideo) presVideo.srcObject = null;
 
+    // Restore remote presenter's small tile video element
+    if (prevPresenter && prevPresenter !== 'local') {
+      const tile = document.getElementById(`tile-${prevPresenter}`);
+      if (tile) {
+        const p = this.participants.get(prevPresenter);
+        const isVideoOff = p ? p.isVideoOff : false;
+        const video = tile.querySelector('video');
+        const avatar = tile.querySelector('.video-avatar');
+        if (video) video.style.display = isVideoOff ? 'none' : 'block';
+        if (avatar) avatar.classList.toggle('hidden', !isVideoOff);
+      }
+    }
+
     this._updateGridLayout();
   }
 
@@ -429,6 +553,7 @@ export class MeetingApp {
       participants.forEach(p => {
         this.participants.set(p.socketId, p);
         this._addParticipantToPanel(p.socketId, p.userId, p.profile, false);
+        this._addRemoteVideoTile(p.socketId, p.userId, p.profile, null);
         // Initiate WebRTC offers for existing participants
         this.webrtc.createOffer(p.socketId);
       });
@@ -436,9 +561,10 @@ export class MeetingApp {
     });
 
     // New user joined
-    socket.on('user-connected', ({ socketId, userId, profile }) => {
-      this.participants.set(socketId, { socketId, userId, profile });
+    socket.on('user-connected', ({ socketId, userId, profile, isHost }) => {
+      this.participants.set(socketId, { socketId, userId, profile, isHost });
       this._addParticipantToPanel(socketId, userId, profile, false);
+      this._addRemoteVideoTile(socketId, userId, profile, null);
       this._updateParticipantCount();
       this._appendSystemMessage(`${profile?.full_name || profile?.username || 'Someone'} joined the meeting`);
       showToast('info', `${profile?.full_name || 'User'} joined`);
@@ -498,6 +624,13 @@ export class MeetingApp {
       showToast('info', `${profile?.full_name || 'User'} started screen share`);
       setTimeout(() => {
         this._setPresentationMode('screenshare', socketId);
+        
+        // Auto refresh the video element on screen share start to avoid frozen feed
+        const video = tile?.querySelector('video');
+        if (video && video.srcObject) {
+          video.srcObject = video.srcObject;
+          video.play().catch(() => {});
+        }
       }, 600);
     });
 
@@ -510,6 +643,13 @@ export class MeetingApp {
       if (this.presentationMode === 'screenshare' && this.presentationPresenter === socketId) {
         this._clearPresentationMode();
       }
+      
+      // Auto refresh the video element on screen share stop to restore webcam immediately
+      const video = tile?.querySelector('video');
+      if (video && video.srcObject) {
+        video.srcObject = video.srcObject;
+        video.play().catch(() => {});
+      }
     });
 
     // Whiteboard Toggle
@@ -518,6 +658,11 @@ export class MeetingApp {
         const presId = presenter === 'local' ? socketId : presenter;
         this._setPresentationMode('whiteboard', presId);
         showToast('info', `${username || 'Someone'} activated whiteboard`);
+        
+        // Auto sync/refresh whiteboard content history for remote users
+        setTimeout(() => {
+          this.whiteboard?.requestSync();
+        }, 300);
       } else {
         this._clearPresentationMode();
         showToast('info', 'Whiteboard session closed');
@@ -604,6 +749,109 @@ export class MeetingApp {
         showToast('warning', 'Disconnected from server', 'Reconnecting...');
       }
     });
+
+    // Lobby, admissions, presentation state and kicks
+    socket.on('waiting-in-lobby', () => {
+      document.getElementById('lobbyJoinCard')?.classList.add('hidden');
+      document.getElementById('lobbyWaitingCard')?.classList.remove('hidden');
+    });
+
+    socket.on('admission-approved', () => {
+      // Prevent double initialization if already in meeting
+      if (!document.getElementById('meetingLayout').classList.contains('hidden')) {
+        return;
+      }
+      
+      document.getElementById('lobbyScreen').classList.add('hidden');
+      document.getElementById('meetingLayout').classList.remove('hidden');
+
+      this._setupMeetingUI();
+      this._startTimer();
+      this._addLocalVideoTile();
+      this._setupWebRTCCallbacks();
+      this._setupWhiteboard();
+      this._loadChatHistory();
+      this._setupMeetingControls();
+    });
+
+    socket.on('admission-denied', () => {
+      showToast('error', 'Admission Denied', 'The host has denied your request to join this meeting.');
+      setTimeout(() => {
+        this._endCall();
+      }, 3000);
+    });
+
+    socket.on('admission-requested', ({ profile }) => {
+      if (!this.isHost) return;
+      const name = profile?.full_name || profile?.username || 'Guest';
+      showToast('info', 'Admission Requested', `${name} is waiting in the lobby.`);
+    });
+
+    socket.on('pending-list', ({ pending }) => {
+      this._updateJoinRequestsList(pending);
+    });
+
+    socket.on('kicked', (data) => {
+      const reason = data?.reason || 'You have been removed from the meeting by the host.';
+      showToast('warning', 'Meeting Ended', reason);
+      setTimeout(() => {
+        this._endCall();
+      }, 3000);
+    });
+
+    socket.on('presentation-state', (state) => {
+      if (state) {
+        const isLocal = state.presenter === this.socket.socket?.id;
+        const presenterId = isLocal ? 'local' : state.presenter;
+        this._setPresentationMode(state.type, presenterId);
+        if (state.type === 'whiteboard') {
+          setTimeout(() => this.whiteboard?.requestSync(), 500);
+        }
+      } else {
+        this._clearPresentationMode();
+      }
+    });
+  }
+
+  _updateJoinRequestsList(pendingList) {
+    const container = document.getElementById('joinRequestsSection');
+    const list = document.getElementById('joinRequestsList');
+    if (!container || !list) return;
+
+    if (!this.isHost || !pendingList || pendingList.length === 0) {
+      container.classList.add('hidden');
+      list.innerHTML = '';
+      return;
+    }
+
+    container.classList.remove('hidden');
+    list.innerHTML = pendingList.map(p => {
+      const name = p.profile?.full_name || p.profile?.username || 'Guest';
+      return `
+        <div class="request-item" id="req-${p.socketId}">
+          <span class="request-name" title="${escapeHtml(name)}">${escapeHtml(name)}</span>
+          <div class="request-actions">
+            <button class="req-btn approve" data-socket-id="${p.socketId}" title="Approve">${materialIcon('check')}</button>
+            <button class="req-btn deny" data-socket-id="${p.socketId}" title="Deny">${materialIcon('close')}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    // Attach listeners
+    list.querySelectorAll('.req-btn.approve').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sid = btn.dataset.socketId;
+        this.socket.approveAdmission(sid);
+      });
+    });
+
+    list.querySelectorAll('.req-btn.deny').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const sid = btn.dataset.socketId;
+        this.socket.denyAdmission(sid);
+      });
+    });
   }
 
   _setupWebRTCCallbacks() {
@@ -634,20 +882,30 @@ export class MeetingApp {
 
   _setupMeetingControls() {
     // Microphone
-    document.getElementById('micBtn')?.addEventListener('click', () => {
+    document.getElementById('micBtn')?.addEventListener('click', async () => {
       this.isMuted = !this.isMuted;
-      this.webrtc?.toggleAudio(this.isMuted);
-      this.socket.sendMediaState(this.isMuted, this.isVideoOff);
-      this._updateMicBtn();
+      try {
+        await this.webrtc?.toggleAudio(this.isMuted);
+        this.socket.sendMediaState(this.isMuted, this.isVideoOff);
+        this._updateMicBtn();
+      } catch (err) {
+        this.isMuted = true;
+        showToast('error', 'Microphone Access Denied', err.message);
+      }
     });
 
     // Camera
-    document.getElementById('cameraBtn')?.addEventListener('click', () => {
+    document.getElementById('cameraBtn')?.addEventListener('click', async () => {
       this.isVideoOff = !this.isVideoOff;
-      this.webrtc?.toggleVideo(this.isVideoOff);
-      this.socket.sendMediaState(this.isMuted, this.isVideoOff);
-      this._updateCameraBtn();
-      this._updateLocalVideoDisplay();
+      try {
+        await this.webrtc?.toggleVideo(this.isVideoOff);
+        this.socket.sendMediaState(this.isMuted, this.isVideoOff);
+        this._updateCameraBtn();
+        this._updateLocalVideoDisplay();
+      } catch (err) {
+        this.isVideoOff = true;
+        showToast('error', 'Camera Access Denied', err.message);
+      }
     });
 
     // Screen share
@@ -676,9 +934,17 @@ export class MeetingApp {
       btn.classList.toggle('active', this.isHandRaised);
     });
 
-    // End call
+    // End call (Leave Meeting)
     document.getElementById('endCallBtn')?.addEventListener('click', () => {
       if (confirm('Leave this meeting?')) this._endCall();
+    });
+
+    // End meeting for everyone (Host only)
+    document.getElementById('endMeetingBtn')?.addEventListener('click', () => {
+      if (confirm('End this meeting for everyone?')) {
+        this.socket.endMeetingEveryone();
+        this._endCall();
+      }
     });
 
     // Sidebar tabs
@@ -750,6 +1016,11 @@ export class MeetingApp {
         modal.classList.add('hidden');
       }
     });
+
+    // Synchronize initial device control button states
+    this._updateMicBtn();
+    this._updateCameraBtn();
+    this._updateLocalVideoDisplay();
   }
 
   _activateSidebarTab(tab) {
@@ -796,6 +1067,23 @@ export class MeetingApp {
       badge.innerHTML = materialIcon(isMuted ? 'mic_off' : 'mic');
       badge.classList.toggle('muted', isMuted);
     }
+
+    const pstatusMic = document.getElementById(`pstatus-mic-${socketId}`);
+    if (pstatusMic && isMuted !== undefined) {
+      pstatusMic.textContent = isMuted ? 'mic_off' : 'mic';
+      pstatusMic.classList.toggle('muted', isMuted);
+    }
+
+    if (isVideoOff !== undefined) {
+      const tile = document.getElementById(`tile-${socketId}`);
+      if (tile) {
+        const isSharing = this.presentationMode === 'screenshare' && this.presentationPresenter === socketId;
+        const video = tile.querySelector('video');
+        const avatar = tile.querySelector('.video-avatar');
+        if (video) video.style.display = (isVideoOff || isSharing) ? 'none' : 'block';
+        if (avatar) avatar.classList.toggle('hidden', !(isVideoOff || isSharing));
+      }
+    }
   }
 
   async _toggleScreenShare() {
@@ -812,12 +1100,6 @@ export class MeetingApp {
         this.isScreenSharing = true;
         this.socket.sendScreenShareStarted();
         this._updateScreenShareBtn();
-        // Update local tile video to screen
-        const localVideo = document.querySelector('#tile-local video');
-        if (localVideo) {
-          localVideo.srcObject = stream;
-          localVideo.classList.add('screen');
-        }
         showToast('info', 'Screen sharing started', 'Others can see your screen');
         this._setPresentationMode('screenshare', 'local');
       } catch (err) {
@@ -828,12 +1110,6 @@ export class MeetingApp {
       this.isScreenSharing = false;
       this.socket.sendScreenShareStopped();
       this._updateScreenShareBtn();
-      // Restore local video
-      const localVideo = document.querySelector('#tile-local video');
-      if (localVideo) {
-        localVideo.srcObject = this.webrtc.localStream;
-        localVideo.classList.remove('screen');
-      }
       if (this.presentationMode === 'screenshare' && this.presentationPresenter === 'local') {
         this._clearPresentationMode();
       }
@@ -850,6 +1126,10 @@ export class MeetingApp {
   }
 
   _endCall() {
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
     clearInterval(this._timerInterval);
     this.webrtc?.disconnectAll();
     this.socket?.leaveRoom();
@@ -864,18 +1144,35 @@ export class MeetingApp {
     const name = profile?.full_name || profile?.username || 'User';
     const initials = getInitials(name);
     const color = getAvatarColor(name);
+    const isParticipantHost = isLocal ? this.isHost : (this.participants.get(socketId)?.isHost || false);
+    const hostLabel = isParticipantHost ? ' <span class="participant-host" style="font-size:0.65rem; color:#818cf8; background:rgba(129,140,248,0.15); padding:2px 6px; border-radius:20px; font-weight:600; margin-left:4px;">Host</span>' : '';
+
     const item = document.createElement('div');
     item.className = 'participant-item';
     item.id = `participant-${socketId || 'local'}`;
+
+    const kickBtnHtml = (this.isHost && !isLocal)
+      ? `<button class="kick-btn" data-socket-id="${socketId}" title="Remove from meeting">${materialIcon('person_remove')}</button>`
+      : '';
+
     item.innerHTML = `
       <div class="avatar avatar-sm" style="background:${color}">${initials}</div>
-      <span class="participant-name">${escapeHtml(name)}</span>
+      <span class="participant-name" style="display:inline-flex; align-items:center;">${escapeHtml(name)}${hostLabel}</span>
       ${isLocal ? '<span class="participant-you">You</span>' : ''}
-      <div class="participant-status">
+      <div class="participant-status" style="display:flex; align-items:center; gap:6px;">
         <span class="status-icon mi" id="pstatus-mic-${socketId || 'local'}">mic</span>
+        ${kickBtnHtml}
       </div>
     `;
     list.appendChild(item);
+
+    if (this.isHost && !isLocal) {
+      item.querySelector('.kick-btn')?.addEventListener('click', () => {
+        if (confirm(`Remove ${name} from the meeting?`)) {
+          this.socket.kickParticipant(socketId);
+        }
+      });
+    }
   }
 
   _updateParticipantCount() {

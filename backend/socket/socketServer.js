@@ -7,11 +7,16 @@ const { logger } = require('../utils/logger');
  */
 
 // In-memory room state (peer connections, participants)
-const rooms = new Map(); // roomId -> { participants: Map<socketId, userInfo> }
+const rooms = new Map(); // roomId -> { participants: Map<socketId, userInfo>, pendingParticipants: Map<socketId, userInfo>, approvedUserIds: Set<userId>, presentation: Object }
 
 function getRoomState(roomId) {
   if (!rooms.has(roomId)) {
-    rooms.set(roomId, { participants: new Map() });
+    rooms.set(roomId, {
+      participants: new Map(),
+      pendingParticipants: new Map(),
+      approvedUserIds: new Set(),
+      presentation: null
+    });
   }
   return rooms.get(roomId);
 }
@@ -42,6 +47,68 @@ function initSocketServer(io) {
     }
   });
 
+  const executeJoinRoom = async (socket, targetRoomId, roomState, isHost) => {
+    if (isHost && roomState.hostDisconnectTimeout) {
+      clearTimeout(roomState.hostDisconnectTimeout);
+      delete roomState.hostDisconnectTimeout;
+    }
+
+    const userInfo = {
+      socketId: socket.id,
+      userId: socket.userId,
+      profile: socket.userProfile,
+      isHost,
+      isMuted: false,
+      isVideoOff: false,
+      isScreenSharing: false
+    };
+
+    // Store in room state
+    roomState.participants.set(socket.id, userInfo);
+    socket.roomId = targetRoomId;
+    socket.join(targetRoomId);
+
+    // Notify existing participants about new user
+    socket.to(targetRoomId).emit('user-connected', {
+      socketId: socket.id,
+      userId: socket.userId,
+      profile: socket.userProfile,
+      isHost
+    });
+
+    // Send existing participants to the new joiner
+    const existingParticipants = Array.from(roomState.participants.entries())
+      .filter(([sid]) => sid !== socket.id)
+      .map(([, info]) => info);
+
+    socket.emit('room-participants', { participants: existingParticipants });
+
+    // Notify applicant they are approved
+    socket.emit('admission-approved');
+
+    // Send current active presentation state if any
+    socket.emit('presentation-state', roomState.presentation);
+
+    // Update DB participant record
+    await supabaseAdmin
+      .from('room_participants')
+      .upsert({
+        room_id: targetRoomId,
+        user_id: socket.userId,
+        role: isHost ? 'host' : 'participant',
+        joined_at: new Date().toISOString(),
+        left_at: null
+      }, { onConflict: 'room_id,user_id' });
+
+    // Update online status
+    await supabaseAdmin
+      .from('profiles')
+      .update({ is_online: true })
+      .eq('id', socket.userId);
+
+    logger.socket('join-room-success', { userId: socket.userId, roomId: targetRoomId });
+  };
+
   io.on('connection', (socket) => {
     logger.socket('connect', { socketId: socket.id, userId: socket.userId });
 
@@ -65,56 +132,192 @@ function initSocketServer(io) {
           targetRoomId = room.id;
         }
 
+        const { data: room, error: roomErr } = await supabaseAdmin
+          .from('meeting_rooms')
+          .select('id, host_id')
+          .eq('id', targetRoomId)
+          .single();
+
+        if (roomErr || !room) {
+          socket.emit('error', { message: 'Room not found' });
+          return;
+        }
+
+        const isHost = room.host_id === socket.userId;
         const roomState = getRoomState(targetRoomId);
-        const userInfo = {
-          socketId: socket.id,
-          userId: socket.userId,
-          profile: socket.userProfile,
-          isMuted: false,
-          isVideoOff: false,
-          isScreenSharing: false
-        };
 
-        // Store in room state
-        roomState.participants.set(socket.id, userInfo);
-        socket.roomId = targetRoomId;
-        socket.join(targetRoomId);
+        // Host joins directly. Non-hosts need approval unless already approved
+        if (isHost || roomState.approvedUserIds.has(socket.userId)) {
+          await executeJoinRoom(socket, targetRoomId, roomState, isHost);
 
-        // Notify existing participants about new user
-        socket.to(targetRoomId).emit('user-connected', {
-          socketId: socket.id,
-          userId: socket.userId,
-          profile: socket.userProfile
-        });
+          if (isHost) {
+            // Send pending participants list to host upon joining
+            socket.emit('pending-list', { pending: Array.from(roomState.pendingParticipants.values()) });
+          }
+        } else {
+          // Put in lobby
+          const applicantInfo = {
+            socketId: socket.id,
+            userId: socket.userId,
+            profile: socket.userProfile,
+            roomId: targetRoomId
+          };
+          roomState.pendingParticipants.set(socket.id, applicantInfo);
+          socket.roomId = targetRoomId;
 
-        // Send existing participants to the new joiner
-        const existingParticipants = Array.from(roomState.participants.entries())
-          .filter(([sid]) => sid !== socket.id)
-          .map(([, info]) => info);
+          socket.emit('waiting-in-lobby');
 
-        socket.emit('room-participants', { participants: existingParticipants });
+          // Notify existing hosts in room
+          const hostSockets = Array.from(roomState.participants.entries())
+            .filter(([, info]) => info.isHost)
+            .map(([sid]) => sid);
 
-        // Update DB participant record
-        await supabaseAdmin
-          .from('room_participants')
-          .upsert({
-            room_id: targetRoomId,
-            user_id: socket.userId,
-            role: 'participant',
-            joined_at: new Date().toISOString(),
-            left_at: null
-          }, { onConflict: 'room_id,user_id' });
+          hostSockets.forEach(sid => {
+            io.to(sid).emit('admission-requested', {
+              socketId: socket.id,
+              userId: socket.userId,
+              profile: socket.userProfile
+            });
+            io.to(sid).emit('pending-list', { pending: Array.from(roomState.pendingParticipants.values()) });
+          });
 
-        // Update online status
-        await supabaseAdmin
-          .from('profiles')
-          .update({ is_online: true })
-          .eq('id', socket.userId);
-
-        logger.socket('join-room', { userId: socket.userId, roomId: targetRoomId });
+          logger.socket('join-room-lobby', { userId: socket.userId, roomId: targetRoomId });
+        }
       } catch (err) {
         logger.error('join-room error', { message: err.message });
         socket.emit('error', { message: 'Failed to join room' });
+      }
+    });
+
+    // ── HOST APPROVALS ─────────────────────────────────────────
+
+    socket.on('approve-admission', async ({ targetSocketId }) => {
+      try {
+        if (!socket.roomId) return;
+        const roomState = getRoomState(socket.roomId);
+
+        // Verify caller is host
+        const hostInfo = roomState.participants.get(socket.id);
+        if (!hostInfo || !hostInfo.isHost) {
+          socket.emit('error', { message: 'Only hosts can approve admission' });
+          return;
+        }
+
+        const applicantInfo = roomState.pendingParticipants.get(targetSocketId);
+        if (!applicantInfo) return;
+
+        // Approve and delete from pending
+        roomState.approvedUserIds.add(applicantInfo.userId);
+        roomState.pendingParticipants.delete(targetSocketId);
+
+        const applicantSocket = io.sockets.sockets.get(targetSocketId);
+        if (applicantSocket) {
+          await executeJoinRoom(applicantSocket, socket.roomId, roomState, false);
+        }
+
+        // Notify hosts of updated pending list
+        const hostSockets = Array.from(roomState.participants.entries())
+          .filter(([, info]) => info.isHost)
+          .map(([sid]) => sid);
+
+        hostSockets.forEach(sid => {
+          io.to(sid).emit('pending-list', { pending: Array.from(roomState.pendingParticipants.values()) });
+        });
+      } catch (err) {
+        logger.error('approve-admission error', { message: err.message });
+      }
+    });
+
+    socket.on('deny-admission', ({ targetSocketId }) => {
+      try {
+        if (!socket.roomId) return;
+        const roomState = getRoomState(socket.roomId);
+
+        // Verify caller is host
+        const hostInfo = roomState.participants.get(socket.id);
+        if (!hostInfo || !hostInfo.isHost) {
+          socket.emit('error', { message: 'Only hosts can deny admission' });
+          return;
+        }
+
+        if (roomState.pendingParticipants.has(targetSocketId)) {
+          roomState.pendingParticipants.delete(targetSocketId);
+          io.to(targetSocketId).emit('admission-denied');
+        }
+
+        // Notify hosts of updated pending list
+        const hostSockets = Array.from(roomState.participants.entries())
+          .filter(([, info]) => info.isHost)
+          .map(([sid]) => sid);
+
+        hostSockets.forEach(sid => {
+          io.to(sid).emit('pending-list', { pending: Array.from(roomState.pendingParticipants.values()) });
+        });
+      } catch (err) {
+        logger.error('deny-admission error', { message: err.message });
+      }
+    });
+
+    socket.on('kick-participant', ({ targetSocketId }) => {
+      try {
+        if (!socket.roomId) return;
+        const roomState = getRoomState(socket.roomId);
+
+        // Verify caller is host
+        const hostInfo = roomState.participants.get(socket.id);
+        if (!hostInfo || !hostInfo.isHost) {
+          socket.emit('error', { message: 'Only hosts can kick participants' });
+          return;
+        }
+
+        const targetInfo = roomState.participants.get(targetSocketId);
+        if (!targetInfo) return;
+
+        // Revoke approval
+        roomState.approvedUserIds.delete(targetInfo.userId);
+
+        const targetSocket = io.sockets.sockets.get(targetSocketId);
+        if (targetSocket) {
+          targetSocket.emit('kicked');
+          targetSocket.disconnect();
+        }
+      } catch (err) {
+        logger.error('kick-participant error', { message: err.message });
+      }
+    });
+
+    socket.on('end-meeting-everyone', async () => {
+      try {
+        if (!socket.roomId) return;
+        const roomState = getRoomState(socket.roomId);
+
+        // Verify caller is host
+        const hostInfo = roomState.participants.get(socket.id);
+        if (!hostInfo || !hostInfo.isHost) {
+          socket.emit('error', { message: 'Only hosts can end the meeting' });
+          return;
+        }
+
+        // Kick all remaining participants
+        io.to(socket.roomId).emit('kicked', { reason: 'The meeting has been ended by the host.' });
+
+        // Update database to mark room ended
+        try {
+          await supabaseAdmin
+            .from('meeting_rooms')
+            .update({ is_active: false, ended_at: new Date().toISOString() })
+            .eq('id', socket.roomId);
+        } catch (dbErr) {
+          logger.error('Failed to end room in DB:', dbErr);
+        }
+
+        // Clean up memory
+        roomState.participants.clear();
+        rooms.delete(socket.roomId);
+
+        logger.socket('end-meeting-everyone-success', { userId: socket.userId, roomId: socket.roomId });
+      } catch (err) {
+        logger.error('end-meeting-everyone error', { message: err.message });
       }
     });
 
@@ -168,8 +371,15 @@ function initSocketServer(io) {
 
     socket.on('screen-share-started', () => {
       const roomState = socket.roomId ? getRoomState(socket.roomId) : null;
-      if (roomState && roomState.participants.has(socket.id)) {
-        roomState.participants.get(socket.id).isScreenSharing = true;
+      if (roomState) {
+        if (roomState.participants.has(socket.id)) {
+          roomState.participants.get(socket.id).isScreenSharing = true;
+        }
+        roomState.presentation = {
+          type: 'screenshare',
+          presenter: socket.id,
+          username: socket.userProfile?.full_name || socket.userProfile?.username
+        };
       }
       socket.to(socket.roomId).emit('screen-share-started', {
         socketId: socket.id,
@@ -181,8 +391,13 @@ function initSocketServer(io) {
 
     socket.on('screen-share-stopped', () => {
       const roomState = socket.roomId ? getRoomState(socket.roomId) : null;
-      if (roomState && roomState.participants.has(socket.id)) {
-        roomState.participants.get(socket.id).isScreenSharing = false;
+      if (roomState) {
+        if (roomState.participants.has(socket.id)) {
+          roomState.participants.get(socket.id).isScreenSharing = false;
+        }
+        if (roomState.presentation && roomState.presentation.type === 'screenshare' && roomState.presentation.presenter === socket.id) {
+          roomState.presentation = null;
+        }
       }
       socket.to(socket.roomId).emit('screen-share-stopped', {
         socketId: socket.id,
@@ -249,6 +464,13 @@ function initSocketServer(io) {
     socket.on('whiteboard-toggle', ({ roomId, active, presenter, username }) => {
       const targetRoomId = roomId || socket.roomId;
       if (!targetRoomId) return;
+
+      const roomState = getRoomState(targetRoomId);
+      roomState.presentation = active ? {
+        type: 'whiteboard',
+        presenter: presenter === 'local' ? socket.id : presenter,
+        username: username || socket.userProfile?.full_name || socket.userProfile?.username
+      } : null;
 
       socket.to(targetRoomId).emit('whiteboard-toggle-event', {
         active,
@@ -397,6 +619,30 @@ async function handleDisconnect(socket, io) {
   logger.socket('disconnect', { socketId: socket.id, userId: socket.userId, roomId });
 
   const roomState = getRoomState(roomId);
+  const userInfo = roomState.participants.get(socket.id);
+  const wasHost = userInfo ? userInfo.isHost : false;
+
+  // If they were pending in the lobby, remove them and notify hosts
+  if (roomState.pendingParticipants.has(socket.id)) {
+    roomState.pendingParticipants.delete(socket.id);
+    const hostSockets = Array.from(roomState.participants.entries())
+      .filter(([, info]) => info.isHost)
+      .map(([sid]) => sid);
+
+    hostSockets.forEach(sid => {
+      io.to(sid).emit('admission-cancelled', { socketId: socket.id });
+      io.to(sid).emit('pending-list', { pending: Array.from(roomState.pendingParticipants.values()) });
+    });
+    return;
+  }
+
+  // Clear presentation if this user was presenting
+  if (roomState.presentation && roomState.presentation.presenter === socket.id) {
+    roomState.presentation = null;
+    socket.to(roomId).emit('screen-share-stopped', { socketId: socket.id, userId: socket.userId });
+    socket.to(roomId).emit('whiteboard-toggle-event', { active: false });
+  }
+
   roomState.participants.delete(socket.id);
 
   // Notify others in room
@@ -405,8 +651,12 @@ async function handleDisconnect(socket, io) {
     userId: socket.userId
   });
 
-  // Cleanup empty rooms
-  if (roomState.participants.size === 0) {
+  if (wasHost) {
+    logger.socket('host-disconnected-leave-active', { userId: socket.userId, roomId });
+  }
+
+  // Cleanup empty rooms (only if host didn't trigger deletion yet)
+  if (roomState.participants.size === 0 && roomState.pendingParticipants.size === 0) {
     rooms.delete(roomId);
   }
 

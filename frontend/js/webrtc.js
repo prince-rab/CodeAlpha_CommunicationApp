@@ -47,7 +47,10 @@ export class WebRTCManager {
         this.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         return this.localStream;
       } catch (e) {
-        throw new Error('Could not access camera or microphone: ' + e.message);
+        console.warn('Could not access camera or microphone:', e.message);
+        // Create an empty MediaStream so the app can continue to join without permissions
+        this.localStream = new MediaStream();
+        return this.localStream;
       }
     }
   }
@@ -71,11 +74,26 @@ export class WebRTCManager {
     const pc = new RTCPeerConnection(WEBRTC_CONFIG);
     this.peers.set(targetSocketId, pc);
 
-    // Add local tracks to connection
-    if (this.localStream) {
-      this.localStream.getTracks().forEach(track => {
-        pc.addTrack(track, this.localStream);
-      });
+    // Add local tracks to connection or setup recvonly transceivers
+    const audioTrack = this.localStream ? this.localStream.getAudioTracks()[0] : null;
+    if (audioTrack) {
+      pc.addTrack(audioTrack, this.localStream);
+    } else {
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+    }
+
+    const videoTrack = this.localStream ? this.localStream.getVideoTracks()[0] : null;
+    if (videoTrack && this.screenStream) {
+      const screenTrack = this.screenStream.getVideoTracks()[0];
+      if (screenTrack) {
+        pc.addTrack(screenTrack, this.screenStream);
+      } else {
+        pc.addTrack(videoTrack, this.localStream);
+      }
+    } else if (videoTrack) {
+      pc.addTrack(videoTrack, this.localStream);
+    } else {
+      pc.addTransceiver('video', { direction: 'recvonly' });
     }
 
     // ICE candidate handling
@@ -161,20 +179,112 @@ export class WebRTCManager {
     }
   }
 
-  // ── Media Controls ───────────────────────────────────────────
+  async toggleAudio(muted, audioDeviceId = null) {
+    if (!this.localStream) {
+      this.localStream = new MediaStream();
+    }
 
-  toggleAudio(muted) {
-    if (!this.localStream) return;
-    this.localStream.getAudioTracks().forEach(track => {
-      track.enabled = !muted;
-    });
+    if (muted) {
+      // Stop and remove audio tracks to turn off mic hardware light
+      this.localStream.getAudioTracks().forEach(track => {
+        track.stop();
+        this.localStream.removeTrack(track);
+      });
+
+      // Update all peer connections to stop sending audio
+      this.peers.forEach(pc => {
+        const transceiver = pc.getTransceivers().find(t => t.receiver.track.kind === 'audio');
+        if (transceiver) {
+          transceiver.direction = 'recvonly';
+          transceiver.sender.replaceTrack(null);
+        }
+      });
+    } else {
+      // If we don't have an active audio track, request it
+      if (this.localStream.getAudioTracks().length === 0) {
+        const constraints = {
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            ...(audioDeviceId ? { deviceId: { exact: audioDeviceId } } : {})
+          }
+        };
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        const newTrack = stream.getAudioTracks()[0];
+        if (newTrack) {
+          this.localStream.addTrack(newTrack);
+          this._startAudioAnalysis(this.localStream, 'local');
+
+          // Update peers with the new track
+          this.peers.forEach((pc, socketId) => {
+            const transceiver = pc.getTransceivers().find(t => t.receiver.track.kind === 'audio');
+            if (transceiver) {
+              transceiver.direction = 'sendrecv';
+              transceiver.sender.replaceTrack(newTrack);
+              this.createOffer(socketId); // Trigger renegotiation
+            } else {
+              pc.addTrack(newTrack, this.localStream);
+              this.createOffer(socketId);
+            }
+          });
+        }
+      }
+    }
   }
 
-  toggleVideo(off) {
-    if (!this.localStream) return;
-    this.localStream.getVideoTracks().forEach(track => {
-      track.enabled = !off;
-    });
+  async toggleVideo(off, videoDeviceId = null) {
+    if (!this.localStream) {
+      this.localStream = new MediaStream();
+    }
+
+    if (off) {
+      // Stop and remove video tracks to turn off camera hardware light
+      this.localStream.getVideoTracks().forEach(track => {
+        track.stop();
+        this.localStream.removeTrack(track);
+      });
+
+      // Update all peer connections to stop sending video
+      this.peers.forEach(pc => {
+        const transceiver = pc.getTransceivers().find(t => t.receiver.track.kind === 'video');
+        if (transceiver) {
+          transceiver.direction = 'recvonly';
+          transceiver.sender.replaceTrack(null);
+        }
+      });
+    } else {
+      // If we don't have an active video track, request it
+      if (this.localStream.getVideoTracks().length === 0) {
+        const constraints = {
+          video: {
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30 },
+            ...(videoDeviceId ? { deviceId: { exact: videoDeviceId } } : {})
+          }
+        };
+        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        const newTrack = stream.getVideoTracks()[0];
+        if (newTrack) {
+          this.localStream.addTrack(newTrack);
+
+          // Update peers with the new track (unless screensharing is active)
+          this.peers.forEach((pc, socketId) => {
+            if (this.screenStream) return;
+            const transceiver = pc.getTransceivers().find(t => t.receiver.track.kind === 'video');
+            if (transceiver) {
+              transceiver.direction = 'sendrecv';
+              transceiver.sender.replaceTrack(newTrack);
+              this.createOffer(socketId); // Trigger renegotiation
+            } else {
+              pc.addTrack(newTrack, this.localStream);
+              this.createOffer(socketId);
+            }
+          });
+        }
+      }
+    }
   }
 
   // ── Screen Sharing ───────────────────────────────────────────
@@ -193,8 +303,11 @@ export class WebRTCManager {
       // Replace video track in all peer connections
       const screenTrack = this.screenStream.getVideoTracks()[0];
       this.peers.forEach(pc => {
-        const sender = pc.getSenders().find(s => s.track?.kind === 'video');
-        if (sender) sender.replaceTrack(screenTrack);
+        const transceiver = pc.getTransceivers().find(t => t.receiver.track.kind === 'video');
+        if (transceiver) {
+          transceiver.direction = 'sendrecv';
+          transceiver.sender.replaceTrack(screenTrack);
+        }
       });
 
       // Handle user stopping screen share via browser UI
@@ -218,12 +331,18 @@ export class WebRTCManager {
     // Restore camera track
     if (this.localStream) {
       const cameraTrack = this.localStream.getVideoTracks()[0];
-      if (cameraTrack) {
-        this.peers.forEach(pc => {
-          const sender = pc.getSenders().find(s => s.track?.kind === 'video');
-          if (sender) sender.replaceTrack(cameraTrack);
-        });
-      }
+      this.peers.forEach(pc => {
+        const transceiver = pc.getTransceivers().find(t => t.receiver.track.kind === 'video');
+        if (transceiver) {
+          if (cameraTrack) {
+            transceiver.direction = 'sendrecv';
+            transceiver.sender.replaceTrack(cameraTrack);
+          } else {
+            transceiver.direction = 'recvonly';
+            transceiver.sender.replaceTrack(null);
+          }
+        }
+      });
     }
   }
 

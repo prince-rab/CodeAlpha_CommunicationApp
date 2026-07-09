@@ -53,7 +53,9 @@ export class SocketManager {
       'screen-share-started', 'screen-share-stopped',
       'chat-message', 'user-typing', 'user-stopped-typing',
       'whiteboard-draw', 'whiteboard-clear', 'whiteboard-sync', 'whiteboard-toggle-event',
-      'file-shared', 'reaction', 'hand-raised'
+      'file-shared', 'reaction', 'hand-raised',
+      'waiting-in-lobby', 'admission-approved', 'admission-denied',
+      'admission-requested', 'admission-cancelled', 'pending-list', 'kicked', 'presentation-state'
     ];
 
     serverEvents.forEach(event => {
@@ -93,6 +95,24 @@ export class SocketManager {
   leaveRoom() {
     this.socket?.emit('leave-room');
     this.socket?.disconnect();
+  }
+
+  // ── Admission & Kick Emitters ────────────────────────────────
+
+  approveAdmission(targetSocketId) {
+    this.socket?.emit('approve-admission', { targetSocketId });
+  }
+
+  denyAdmission(targetSocketId) {
+    this.socket?.emit('deny-admission', { targetSocketId });
+  }
+
+  kickParticipant(targetSocketId) {
+    this.socket?.emit('kick-participant', { targetSocketId });
+  }
+
+  endMeetingEveryone() {
+    this.socket?.emit('end-meeting-everyone');
   }
 
   // ── WebRTC Signaling ─────────────────────────────────────────
