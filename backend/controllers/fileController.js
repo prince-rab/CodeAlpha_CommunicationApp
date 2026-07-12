@@ -110,7 +110,10 @@ async function listUserFiles(req, res) {
   try {
     const { data: files, error } = await supabaseAdmin
       .from('shared_files')
-      .select('*')
+      .select(`
+        *,
+        meeting_rooms ( id, room_code, title )
+      `)
       .eq('uploader_id', req.user.id)
       .eq('is_deleted', false)
       .order('created_at', { ascending: false });
@@ -123,4 +126,81 @@ async function listUserFiles(req, res) {
   }
 }
 
-module.exports = { uploadFile, deleteFile, listUserFiles };
+// POST /api/files/access — Record file access when user saves it
+async function recordFileAccess(req, res) {
+  try {
+    const { file_id, room_id } = req.body;
+    if (!file_id || !isValidUUID(file_id)) {
+      return res.status(400).json({ error: 'Invalid or missing file ID' });
+    }
+    if (room_id && !isValidUUID(room_id)) {
+      return res.status(400).json({ error: 'Invalid room ID' });
+    }
+
+    const { data: accessRecord, error } = await supabaseAdmin
+      .from('file_accesses')
+      .insert({
+        file_id,
+        accessor_id: req.user.id,
+        room_id: room_id || null
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+    res.status(201).json({ access: accessRecord });
+  } catch (err) {
+    console.error('[recordFileAccess]', err);
+    res.status(500).json({ error: 'Failed to record file access' });
+  }
+}
+
+// GET /api/files/accessed — List files accessed/saved by user
+async function listAccessedFiles(req, res) {
+  try {
+    const { data: accesses, error } = await supabaseAdmin
+      .from('file_accesses')
+      .select(`
+        id,
+        created_at,
+        shared_files (
+          id,
+          file_name,
+          file_size,
+          file_type,
+          public_url,
+          profiles:uploader_id ( id, username, full_name )
+        ),
+        meeting_rooms ( id, room_code, title )
+      `)
+      .eq('accessor_id', req.user.id)
+      .order('created_at', { ascending: false });
+
+    if (error) throw error;
+
+    const formattedAccesses = accesses.map(acc => {
+      const file = acc.shared_files || {};
+      const room = acc.meeting_rooms || {};
+      const owner = file.profiles || {};
+      return {
+        id: acc.id,
+        accessed_at: acc.created_at,
+        file_id: file.id,
+        file_name: file.file_name,
+        file_size: file.file_size,
+        file_type: file.file_type,
+        public_url: file.public_url,
+        owner_name: owner.full_name || owner.username || 'Unknown',
+        meeting_code: room.room_code || 'N/A',
+        meeting_title: room.title || 'N/A'
+      };
+    });
+
+    res.json({ accesses: formattedAccesses });
+  } catch (err) {
+    console.error('[listAccessedFiles]', err);
+    res.status(500).json({ error: 'Failed to retrieve accessed files' });
+  }
+}
+
+module.exports = { uploadFile, deleteFile, listUserFiles, recordFileAccess, listAccessedFiles };

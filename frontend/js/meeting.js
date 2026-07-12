@@ -38,6 +38,7 @@ export class MeetingApp {
     this.sidebarOpen = false;
     this.presentationMode = null; // 'whiteboard', 'screenshare', or null
     this.presentationPresenter = null; // socketId or 'local'
+    this._pendingFileRequests = new Map();
 
     // Participants: socketId -> { userId, profile, isMuted, isVideoOff, isScreenSharing }
     this.participants = new Map();
@@ -811,6 +812,79 @@ export class MeetingApp {
         this._clearPresentationMode();
       }
     });
+
+    socket.on('file-access-request', ({ requesterSocketId, requesterProfile, fileId, fileName, roomId }) => {
+      const requesterName = requesterProfile?.full_name || requesterProfile?.username || 'Participant';
+      const initials = getInitials(requesterName);
+      const avatarColor = getAvatarColor(requesterName);
+
+      let toastContainer = document.getElementById('toast-container');
+      if (!toastContainer) {
+        toastContainer = document.createElement('div');
+        toastContainer.id = 'toast-container';
+        document.body.appendChild(toastContainer);
+      }
+
+      const toastId = `access-req-${requesterSocketId}-${fileId}`;
+      document.getElementById(toastId)?.remove();
+
+      const toastHtml = `
+        <div class="toast file-request-toast" id="${toastId}" style="flex-direction: column; gap: 10px; width: 320px; border-left: 3px solid var(--brand-primary); padding: 16px; position: relative; pointer-events: all; text-align: left;">
+          <div style="display: flex; align-items: center; gap: 10px; width: 100%;">
+            <div class="avatar avatar-sm" style="background:${avatarColor}">${initials}</div>
+            <div style="flex: 1; min-width: 0;">
+              <div style="font-weight: 600; font-size: 0.85rem; color: var(--text-primary);" class="truncate">${escapeHtml(requesterName)}</div>
+              <div style="font-size: 0.75rem; color: var(--text-secondary);">Requests file access</div>
+            </div>
+          </div>
+          <div style="font-size: 0.8rem; background: rgba(255,255,255,0.05); padding: 8px 12px; border-radius: var(--radius-sm); width: 100%; border: 1px solid var(--border-color); word-break: break-all;" class="truncate" title="${escapeHtml(fileName)}">
+            📁 ${escapeHtml(fileName)}
+          </div>
+          <div style="display: flex; gap: 8px; width: 100%; margin-top: 4px;">
+            <button class="btn btn-primary btn-sm accept-btn" style="flex: 1; font-size: 0.75rem; min-height: auto; padding: 6px 12px;">Accept</button>
+            <button class="btn btn-secondary btn-sm deny-btn" style="flex: 1; font-size: 0.75rem; min-height: auto; padding: 6px 12px; color: var(--danger); border-color: rgba(239,68,68,0.2)">Deny</button>
+          </div>
+          <div style="position: absolute; bottom: 0; left: 0; width: 100%; height: 3px; background: rgba(255,255,255,0.1); border-bottom-left-radius: var(--radius-lg); border-bottom-right-radius: var(--radius-lg); overflow: hidden;">
+            <div class="timeline-bar" style="height: 100%; width: 100%; background: var(--brand-primary); transition: width 15s linear;"></div>
+          </div>
+        </div>
+      `;
+
+      toastContainer.insertAdjacentHTML('beforeend', toastHtml);
+      const toastEl = document.getElementById(toastId);
+      
+      setTimeout(() => {
+        const bar = toastEl.querySelector('.timeline-bar');
+        if (bar) bar.style.width = '0%';
+      }, 50);
+
+      const cleanup = () => {
+        clearTimeout(autoDenyTimeout);
+        if (toastEl) {
+          toastEl.classList.add('removing');
+          setTimeout(() => toastEl.remove(), 300);
+        }
+      };
+
+      const autoDenyTimeout = setTimeout(() => {
+        this.socket.denyFileAccess({ requesterSocketId, fileId, reason: 'Request timed out' });
+        cleanup();
+      }, 15000);
+
+      toastEl.querySelector('.accept-btn').addEventListener('click', () => {
+        this.socket.approveFileAccess({ requesterSocketId, fileId });
+        cleanup();
+      });
+
+      toastEl.querySelector('.deny-btn').addEventListener('click', () => {
+        this.socket.denyFileAccess({ requesterSocketId, fileId, reason: 'Access denied by owner' });
+        cleanup();
+      });
+    });
+
+    socket.on('file-access-response', (data) => {
+      this._handleFileAccessResponse(data);
+    });
   }
 
   _updateJoinRequestsList(pendingList) {
@@ -1425,7 +1499,9 @@ export class MeetingApp {
         name: file.name,
         size: file.size,
         type: file.type,
-        url: data.file.public_url
+        url: data.file.public_url,
+        uploader_id: data.file.uploader_id,
+        room_id: data.file.room_id
       });
 
       this.socket.sendFileShared(this.roomId, {
@@ -1433,7 +1509,9 @@ export class MeetingApp {
         name: file.name,
         size: file.size,
         type: file.type,
-        url: data.file.public_url
+        url: data.file.public_url,
+        uploader_id: data.file.uploader_id,
+        room_id: data.file.room_id
       });
       showToast('success', 'File shared!', file.name);
     } catch (err) {
@@ -1445,7 +1523,13 @@ export class MeetingApp {
     try {
       const data = await this.auth.apiCall('GET', `/rooms/${this.roomId}/files`);
       (data.files || []).forEach(f => this._addFileToPanel({
-        id: f.id, name: f.file_name, size: f.file_size, type: f.file_type, url: f.public_url
+        id: f.id,
+        name: f.file_name,
+        size: f.file_size,
+        type: f.file_type,
+        url: f.public_url,
+        uploader_id: f.uploader_id,
+        room_id: f.room_id
       }));
     } catch {}
   }
@@ -1456,15 +1540,110 @@ export class MeetingApp {
     const icon = getFileIcon(fileData.type);
     const item = document.createElement('div');
     item.className = 'file-item';
+
+    const isOwnFile = fileData.uploader_id === this.user?.id;
+    let actionHtml = '';
+
+    if (isOwnFile) {
+      actionHtml = `<a href="${escapeHtml(fileData.url)}" target="_blank" rel="noopener noreferrer" download class="file-dl-btn" data-tooltip="Download">${materialIcon('download')}</a>`;
+    } else {
+      actionHtml = `
+        <button class="btn btn-primary btn-sm save-file-btn" 
+          data-file-id="${fileData.id}" 
+          data-file-name="${escapeHtml(fileData.name)}" 
+          data-owner-id="${fileData.uploader_id}" 
+          data-file-url="${escapeHtml(fileData.url)}" 
+          style="padding:4px 8px; font-size:0.72rem; border-radius:6px; min-height:auto; display:flex; align-items:center; gap:4px">
+          ${materialIcon('save')} Save
+        </button>
+      `;
+    }
+
     item.innerHTML = `
       <span class="file-icon">${icon}</span>
-      <div class="file-info">
+      <div class="file-info" style="flex: 1; min-width: 0; text-align: left;">
         <div class="file-name" title="${escapeHtml(fileData.name)}">${escapeHtml(fileData.name)}</div>
         <div class="file-meta">${formatFileSize(fileData.size)}</div>
       </div>
-      <a href="${escapeHtml(fileData.url)}" target="_blank" rel="noopener noreferrer" download class="file-dl-btn" data-tooltip="Download">${materialIcon('download')}</a>
+      <div class="file-action-container" style="margin-left: 8px;">
+        ${actionHtml}
+      </div>
     `;
     list.appendChild(item);
+
+    const saveBtn = item.querySelector('.save-file-btn');
+    if (saveBtn) {
+      saveBtn.addEventListener('click', () => {
+        this._requestFileAccess(fileData, saveBtn);
+      });
+    }
+  }
+
+  _requestFileAccess(fileData, button) {
+    if (this._pendingFileRequests.has(fileData.id)) return;
+
+    button.disabled = true;
+    button.innerHTML = `<span class="spinner spinner-sm"></span> Requesting...`;
+
+    this.socket.requestFileAccess({
+      roomId: this.roomId,
+      fileId: fileData.id,
+      fileName: fileData.name,
+      ownerId: fileData.uploader_id
+    });
+
+    const timeoutId = setTimeout(() => {
+      this._handleFileAccessResponse({
+        fileId: fileData.id,
+        approved: false,
+        error: 'Request timed out'
+      });
+    }, 16000);
+
+    this._pendingFileRequests.set(fileData.id, {
+      timeoutId,
+      button,
+      fileData
+    });
+  }
+
+  _handleFileAccessResponse({ fileId, approved, error }) {
+    const req = this._pendingFileRequests.get(fileId);
+    if (!req) return;
+
+    clearTimeout(req.timeoutId);
+    this._pendingFileRequests.delete(fileId);
+
+    const btn = req.button;
+    const file = req.fileData;
+
+    if (approved) {
+      showToast('success', 'Access Granted', `Saving ${file.name}...`);
+      btn.innerHTML = `${materialIcon('check')} Saved`;
+      btn.style.background = 'var(--success)';
+      btn.style.borderColor = 'var(--success)';
+      btn.style.cursor = 'default';
+      btn.disabled = true;
+
+      this.auth.apiCall('POST', '/files/access', {
+        file_id: file.id,
+        room_id: this.roomId
+      }).then(() => {
+        const a = document.createElement('a');
+        a.href = file.url;
+        a.target = '_blank';
+        a.download = file.name;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+      }).catch(err => {
+        console.error('Failed to log file access:', err);
+      });
+    } else {
+      showToast('error', 'Access Denied', error || 'The owner denied file access.');
+      btn.disabled = false;
+      btn.innerHTML = `${materialIcon('save')} Save`;
+    }
   }
 
   // ── Reactions ────────────────────────────────────────────────

@@ -377,6 +377,7 @@
 
 /* ── Responsive ─────────────────────────────────────────────── */
 @media (max-width: 900px) {
+  #newMeetingBtn { display: none !important; }
   .sidebar {
     position: fixed;
     left: 0;

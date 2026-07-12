@@ -55,7 +55,8 @@ export class SocketManager {
       'whiteboard-draw', 'whiteboard-clear', 'whiteboard-sync', 'whiteboard-toggle-event',
       'file-shared', 'reaction', 'hand-raised',
       'waiting-in-lobby', 'admission-approved', 'admission-denied',
-      'admission-requested', 'admission-cancelled', 'pending-list', 'kicked', 'presentation-state'
+      'admission-requested', 'admission-cancelled', 'pending-list', 'kicked', 'presentation-state',
+      'file-access-request', 'file-access-response'
     ];
 
     serverEvents.forEach(event => {
@@ -185,6 +186,18 @@ export class SocketManager {
 
   sendFileShared(roomId, fileData) {
     this.socket?.emit('file-shared', { roomId, fileData });
+  }
+
+  requestFileAccess({ roomId, fileId, fileName, ownerId }) {
+    this.socket?.emit('request-file-access', { roomId, fileId, fileName, ownerId });
+  }
+
+  approveFileAccess({ requesterSocketId, fileId }) {
+    this.socket?.emit('approve-file-access', { requesterSocketId, fileId });
+  }
+
+  denyFileAccess({ requesterSocketId, fileId, reason }) {
+    this.socket?.emit('deny-file-access', { requesterSocketId, fileId, reason });
   }
 
   // ── Reactions ────────────────────────────────────────────────

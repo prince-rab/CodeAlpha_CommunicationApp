@@ -552,6 +552,54 @@ function initSocketServer(io) {
       });
     });
 
+    // ── FILE ACCESS REQUEST & PERMISSION ────────────────────────
+
+    socket.on('request-file-access', ({ roomId, fileId, fileName, ownerId }) => {
+      const targetRoomId = roomId || socket.roomId;
+      if (!targetRoomId) return;
+
+      const roomState = getRoomState(targetRoomId);
+      if (!roomState) return;
+
+      // Find the socket of the file owner in the same room
+      const ownerSocketEntry = Array.from(roomState.participants.entries())
+        .find(([sid, info]) => info.userId === ownerId);
+
+      if (!ownerSocketEntry) {
+        // Owner is not in the room, deny automatically
+        socket.emit('file-access-response', {
+          fileId,
+          approved: false,
+          error: 'File owner is not in the meeting room'
+        });
+        return;
+      }
+
+      const [ownerSocketId] = ownerSocketEntry;
+      io.to(ownerSocketId).emit('file-access-request', {
+        requesterSocketId: socket.id,
+        requesterProfile: socket.userProfile,
+        fileId,
+        fileName,
+        roomId: targetRoomId
+      });
+    });
+
+    socket.on('approve-file-access', ({ requesterSocketId, fileId }) => {
+      io.to(requesterSocketId).emit('file-access-response', {
+        fileId,
+        approved: true
+      });
+    });
+
+    socket.on('deny-file-access', ({ requesterSocketId, fileId, reason }) => {
+      io.to(requesterSocketId).emit('file-access-response', {
+        fileId,
+        approved: false,
+        error: reason || 'Access denied by owner'
+      });
+    });
+
     // ── REACTIONS ──────────────────────────────────────────────
     // Use io.to (not socket.to) so ALL participants including sender see the reaction
 

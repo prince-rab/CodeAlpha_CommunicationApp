@@ -198,14 +198,32 @@
     <!-- ── FILES PAGE ── -->
     <section class="page-body hidden" id="filesPage">
       <div class="section-header">
-        <h2 class="section-title">Shared Files</h2>
-        <label class="btn btn-primary" for="fileUploadInput"><span class="mi">upload_file</span> Upload File</label>
+        <h2 class="section-title">Files</h2>
+        <label class="btn btn-primary" for="fileUploadInput" id="fileUploadLabel"><span class="mi">upload_file</span> Upload File</label>
         <input type="file" id="fileUploadInput" class="hidden" multiple />
       </div>
-      <div id="filesList" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px">
-        <div class="skeleton" style="height:120px; border-radius:12px"></div>
-        <div class="skeleton" style="height:120px; border-radius:12px"></div>
-        <div class="skeleton" style="height:120px; border-radius:12px"></div>
+
+      <!-- Tabs for Files Page -->
+      <div class="tabs" style="margin-bottom: var(--spacing-md); max-width: 320px;">
+        <button class="tab-btn active" id="myUploadsTabBtn">My Uploads</button>
+        <button class="tab-btn" id="accessedFilesTabBtn">Accessed Files</button>
+      </div>
+
+      <!-- My Uploads Pane -->
+      <div id="myUploadsPane">
+        <div id="filesList" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px">
+          <div class="skeleton" style="height:120px; border-radius:12px"></div>
+          <div class="skeleton" style="height:120px; border-radius:12px"></div>
+          <div class="skeleton" style="height:120px; border-radius:12px"></div>
+        </div>
+      </div>
+
+      <!-- Accessed Files Pane -->
+      <div id="accessedFilesPane" class="hidden">
+        <div id="accessedFilesList" style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:12px">
+          <div class="skeleton" style="height:120px; border-radius:12px"></div>
+          <div class="skeleton" style="height:120px; border-radius:12px"></div>
+        </div>
       </div>
     </section>
 

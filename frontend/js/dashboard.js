@@ -196,6 +196,25 @@ export class DashboardApp {
     document.getElementById('fileUploadInput')?.addEventListener('change', (e) => {
       this.uploadFiles(Array.from(e.target.files));
     });
+
+    // Files sub-tabs navigation
+    document.getElementById('myUploadsTabBtn')?.addEventListener('click', () => {
+      document.getElementById('myUploadsTabBtn').classList.add('active');
+      document.getElementById('accessedFilesTabBtn').classList.remove('active');
+      document.getElementById('myUploadsPane').classList.remove('hidden');
+      document.getElementById('accessedFilesPane').classList.add('hidden');
+      document.getElementById('fileUploadLabel').classList.remove('hidden');
+      this.loadFiles();
+    });
+
+    document.getElementById('accessedFilesTabBtn')?.addEventListener('click', () => {
+      document.getElementById('myUploadsTabBtn').classList.remove('active');
+      document.getElementById('accessedFilesTabBtn').classList.add('active');
+      document.getElementById('myUploadsPane').classList.add('hidden');
+      document.getElementById('accessedFilesPane').classList.remove('hidden');
+      document.getElementById('fileUploadLabel').classList.add('hidden');
+      this.loadAccessedFiles();
+    });
   }
 
   closeSidebar() {
@@ -237,7 +256,14 @@ export class DashboardApp {
     // Load page-specific data
     if (page === 'meetings') this.loadAllMeetings();
     if (page === 'schedule') this.loadScheduledMeetings();
-    if (page === 'files') this.loadFiles();
+    if (page === 'files') {
+      const myUploadsBtn = document.getElementById('myUploadsTabBtn');
+      if (myUploadsBtn) {
+        myUploadsBtn.click();
+      } else {
+        this.loadFiles();
+      }
+    }
     if (page === 'notifications') this.loadNotifications();
   }
 
@@ -643,25 +669,79 @@ export class DashboardApp {
           </div>`;
         return;
       }
-      container.innerHTML = files.map(file => `
-        <div class="file-card" data-file-id="${file.id}" style="background:var(--card-bg); padding:var(--spacing-md); border-radius:12px; border:1px solid var(--border-color); display:flex; flex-direction:column; align-items:center; text-align:center">
-          <div class="file-icon" style="font-size:2.5rem; margin-bottom:12px">${getFileIcon(file.file_type)}</div>
-          <div class="file-info" style="flex:1; min-width:0; width:100%">
-            <div class="file-name" style="font-weight:600; font-size:0.9rem; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; margin-bottom:4px" title="${escapeHtml(file.file_name)}">${escapeHtml(file.file_name)}</div>
-            <div class="file-meta" style="font-size:0.75rem; color:var(--text-muted)">
-              <span>${formatFileSize(file.file_size)}</span>
+      container.innerHTML = files.map(file => {
+        const roomInfo = file.meeting_rooms ? `
+          <div style="font-size:0.72rem; color:var(--brand-primary); margin-top:4px; display:inline-flex; align-items:center; gap:2px; font-weight:600" title="${escapeHtml(file.meeting_rooms.title)}">
+            <span class="mi" style="font-size:0.85rem">videocam</span> ${escapeHtml(file.meeting_rooms.room_code)}
+          </div>
+        ` : `
+          <div style="font-size:0.72rem; color:var(--text-muted); margin-top:4px">
+            Direct Upload
+          </div>
+        `;
+        return `
+          <div class="file-card" data-file-id="${file.id}" style="background:var(--card-bg); padding:var(--spacing-md); border-radius:12px; border:1px solid var(--border-color); display:flex; flex-direction:column; align-items:center; text-align:center">
+            <div class="file-icon" style="font-size:2.5rem; margin-bottom:12px">${getFileIcon(file.file_type)}</div>
+            <div class="file-info" style="flex:1; min-width:0; width:100%">
+              <div class="file-name" style="font-weight:600; font-size:0.9rem; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; margin-bottom:4px" title="${escapeHtml(file.file_name)}">${escapeHtml(file.file_name)}</div>
+              <div class="file-meta" style="font-size:0.75rem; color:var(--text-muted); display:flex; flex-direction:column; align-items:center;">
+                <span>${formatFileSize(file.file_size)}</span>
+                ${roomInfo}
+              </div>
+            </div>
+            <div class="file-actions" style="display:flex; justify-content:space-between; margin-top:16px; width:100%; gap:8px">
+              <a href="${file.public_url}" target="_blank" download class="btn btn-ghost btn-sm" style="padding:6px; flex:1; display:flex; justify-content:center; align-items:center" title="Download">${materialIcon('download')}</a>
+              <button class="btn btn-ghost btn-sm delete-file-btn" style="padding:6px; flex:1; color:var(--error-color); display:flex; justify-content:center; align-items:center" title="Delete">${materialIcon('delete')}</button>
             </div>
           </div>
-          <div class="file-actions" style="display:flex; justify-content:space-between; margin-top:16px; width:100%; gap:8px">
-            <a href="${file.public_url}" target="_blank" download class="btn btn-ghost btn-sm" style="padding:6px; flex:1; display:flex; justify-content:center; align-items:center" title="Download">${materialIcon('download')}</a>
-            <button class="btn btn-ghost btn-sm delete-file-btn" style="padding:6px; flex:1; color:var(--error-color); display:flex; justify-content:center; align-items:center" title="Delete">${materialIcon('delete')}</button>
-          </div>
-        </div>
-      `).join('');
+        `;
+      }).join('');
 
       this.attachFileHandlers(container);
     } catch (err) {
       container.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><div class="empty-state-title">Failed to load files</div></div>`;
+    }
+  }
+
+  async loadAccessedFiles() {
+    const container = document.getElementById('accessedFilesList');
+    if (!container) return;
+    container.innerHTML = `
+      <div class="skeleton" style="height:120px; border-radius:12px"></div>
+      <div class="skeleton" style="height:120px; border-radius:12px"></div>
+    `;
+    try {
+      const data = await this.auth.apiCall('GET', '/files/accessed');
+      const accesses = data.accesses || [];
+      if (accesses.length === 0) {
+        container.innerHTML = `
+          <div class="empty-state" style="grid-column:1/-1">
+            <div class="empty-state-icon">${materialIcon('folder_open')}</div>
+            <div class="empty-state-title">No accessed files</div>
+            <div class="empty-state-desc">Files saved during meetings will appear here</div>
+          </div>`;
+        return;
+      }
+      container.innerHTML = accesses.map(acc => `
+        <div class="file-card" style="background:var(--card-bg); padding:var(--spacing-md); border-radius:12px; border:1px solid var(--border-color); display:flex; flex-direction:column; align-items:center; text-align:center">
+          <div class="file-icon" style="font-size:2.5rem; margin-bottom:12px">${getFileIcon(acc.file_type)}</div>
+          <div class="file-info" style="flex:1; min-width:0; width:100%">
+            <div class="file-name" style="font-weight:600; font-size:0.9rem; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; margin-bottom:4px" title="${escapeHtml(acc.file_name)}">${escapeHtml(acc.file_name)}</div>
+            <div class="file-meta" style="font-size:0.75rem; color:var(--text-muted); display:flex; flex-direction:column; align-items:center; gap:2px">
+              <span>Owner: <strong>${escapeHtml(acc.owner_name)}</strong></span>
+              <span style="color:var(--brand-primary); font-weight:600; display:inline-flex; align-items:center; gap:2px;">
+                <span class="mi" style="font-size:0.85rem">videocam</span> ${escapeHtml(acc.meeting_code)}
+              </span>
+              <span style="font-size:0.7rem; color:var(--text-muted)">${new Date(acc.accessed_at).toLocaleString()}</span>
+            </div>
+          </div>
+          <div class="file-actions" style="display:flex; justify-content:center; margin-top:16px; width:100%">
+            <a href="${acc.public_url}" target="_blank" download class="btn btn-primary btn-sm" style="padding:6px; flex:1; display:flex; justify-content:center; align-items:center; gap:4px; font-size:0.75rem;" title="Download">${materialIcon('download')} Download</a>
+          </div>
+        </div>
+      `).join('');
+    } catch (err) {
+      container.innerHTML = `<div class="empty-state" style="grid-column:1/-1"><div class="empty-state-title">Failed to load accessed files</div></div>`;
     }
   }
 

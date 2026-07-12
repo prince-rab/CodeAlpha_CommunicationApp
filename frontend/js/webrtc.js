@@ -30,8 +30,8 @@ export class WebRTCManager {
         ...(audioDeviceId ? { deviceId: { exact: audioDeviceId } } : {})
       },
       video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
+        width: { min: 640, ideal: 1280, max: 1920 },
+        height: { min: 480, ideal: 720, max: 1080 },
         frameRate: { ideal: 30 },
         ...(videoDeviceId ? { deviceId: { exact: videoDeviceId } } : {})
       }
@@ -42,15 +42,35 @@ export class WebRTCManager {
       this._startAudioAnalysis(this.localStream, 'local');
       return this.localStream;
     } catch (err) {
-      console.warn('Failed to get full media, trying audio-only:', err.message);
+      console.warn('Failed to get high-quality media, trying with default constraints:', err.message);
       try {
-        this.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        const fallbackConstraints = {
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+            ...(audioDeviceId ? { deviceId: { exact: audioDeviceId } } : {})
+          },
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            ...(videoDeviceId ? { deviceId: { exact: videoDeviceId } } : {})
+          }
+        };
+        this.localStream = await navigator.mediaDevices.getUserMedia(fallbackConstraints);
+        this._startAudioAnalysis(this.localStream, 'local');
         return this.localStream;
-      } catch (e) {
-        console.warn('Could not access camera or microphone:', e.message);
-        // Create an empty MediaStream so the app can continue to join without permissions
-        this.localStream = new MediaStream();
-        return this.localStream;
+      } catch (fallbackErr) {
+        console.warn('Failed to get standard video, trying audio-only:', fallbackErr.message);
+        try {
+          this.localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          return this.localStream;
+        } catch (e) {
+          console.warn('Could not access camera or microphone:', e.message);
+          // Create an empty MediaStream so the app can continue to join without permissions
+          this.localStream = new MediaStream();
+          return this.localStream;
+        }
       }
     }
   }
@@ -258,13 +278,25 @@ export class WebRTCManager {
       if (this.localStream.getVideoTracks().length === 0) {
         const constraints = {
           video: {
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            width: { min: 640, ideal: 1280, max: 1920 },
+            height: { min: 480, ideal: 720, max: 1080 },
             frameRate: { ideal: 30 },
             ...(videoDeviceId ? { deviceId: { exact: videoDeviceId } } : {})
           }
         };
-        const stream = await navigator.mediaDevices.getUserMedia(constraints);
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(constraints);
+        } catch (err) {
+          console.warn('Failed to get high-quality video track, trying default constraints:', err.message);
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+              ...(videoDeviceId ? { deviceId: { exact: videoDeviceId } } : {})
+            }
+          });
+        }
         const newTrack = stream.getVideoTracks()[0];
         if (newTrack) {
           this.localStream.addTrack(newTrack);
